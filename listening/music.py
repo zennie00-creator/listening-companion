@@ -66,7 +66,8 @@ def ai_json(key, model, instructions, content, image=None):
         message.append({'type': 'input_image', 'image_url': 'data:' + mime + ';base64,' + base64.b64encode(data).decode()})
     try:
         response = requests.post('https://api.openai.com/v1/responses', headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'},
-            json={'model': model, 'store': False, 'instructions': instructions, 'input': [{'role': 'user', 'content': message}],
+            json={'model': model, 'store': False,
+                  'input': [{'role': 'developer', 'content': instructions}, {'role': 'user', 'content': message}],
                   'text': {'format': {'type': 'json_object'}}, 'max_output_tokens': 1200}, timeout=40)
         if not response.ok:
             raise MusicError(f'AI 서비스 응답 오류 ({response.status_code}). 입력과 기록은 유지됩니다.')
