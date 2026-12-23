@@ -53,6 +53,30 @@ class UITests(unittest.TestCase):
         self.assertEqual(len([w for w in at.button if w.label == '이 음반으로 감상 남기기']), 3)
         self.assertFalse(any('맞는 음반을 확인하지 못' in w.value for w in at.info))
 
+    def test_empty_personalized_catalogue_search_uses_eligible_work_recordings(self):
+        direction = 'Mozart Jupiter album recommended by audiophiles'
+        search = {'term': 'Mozart K 551', 'artist': '다른 연주자', 'workAliases': ['K 551']}
+        Store(self.url).save('note', {'kind': '감상', 'content': '합성 감상', 'albumId': 'itunes-us-1535767041'})
+        with patch.dict(os.environ, {'OPENAI_API_KEY': 'unit-test'}), patch('listening.music.ai_json',
+                return_value={'summary': 'AI 검색 계획', 'searches': [search]}), patch('listening.music.work_recordings', return_value=[]):
+            at = self.AppTest.from_file(self.path, default_timeout=30).run()
+            next(w for w in at.text_area if w.label == '오늘 듣고 싶은 음악').set_value(direction)
+            next(w for w in at.checkbox if w.label.startswith('내 감상')).check()
+            include_heard = next(w for w in at.checkbox if w.label == '이미 들은 음반도 포함')
+            include_heard.check()
+            submit = '나를 위한 음반 발견하기'
+            next(w for w in at.button if w.label == submit).click().run()
+            result = at.session_state['recommendations']
+            self.assertEqual(len(result['albums']), 3)
+            self.assertIn('참고 음반', result['plan']['summary'])
+            self.assertTrue(all(a['matchedTrack'] for a in result['albums']))
+            next(w for w in at.button if w.label == '다른 후보 찾아보기').click().run()
+            self.assertFalse(at.session_state['recommendations']['albums'])
+            next(w for w in at.checkbox if w.label == '이미 들은 음반도 포함').uncheck()
+            next(w for w in at.button if w.label == submit).click().run()
+            self.assertEqual(len(at.session_state['recommendations']['albums']), 2)
+            self.assertFalse(at.exception)
+
     def test_all_sections_and_journal_save(self):
         at = self.AppTest.from_file(self.path, default_timeout=30).run()
         self.assertEqual(len(at.exception), 0)
