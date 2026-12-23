@@ -45,8 +45,8 @@ def catalogue(query, provider):
 
 
 @st.cache_data(ttl=21600, show_spinner=False)
-def catalogue_recordings(term, artist, aliases):
-    return work_recordings(term, artist, aliases)
+def catalogue_recordings(term, artist, aliases, composer):
+    return work_recordings(term, artist, aliases, composer)
 
 
 def parse(value, default=None):
@@ -155,7 +155,7 @@ def find_recommendations(store, notes, api_key, model, request, more=False):
             if 'recording' in search:
                 candidates = [search['recording']]
             elif search.get('workAliases'):
-                tracks = catalogue_recordings(search['term'], search['artist'], search['workAliases'])
+                tracks = catalogue_recordings(search['term'], search['artist'], search['workAliases'], search.get('composer', ''))
                 candidates = sorted(tracks, key=lambda a: a['id'] not in guide)
             else:
                 candidates = [a for a in catalogue(search['term'], 'Apple Music')

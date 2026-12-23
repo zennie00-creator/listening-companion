@@ -42,3 +42,13 @@ class RecommendationRequestTests(unittest.TestCase):
         self.assertEqual(len(options), 2)
         self.assertNotIn('itunes-us-1535767041', [a['id'] for a in options])
         self.assertEqual(recording_options('Bach Goldberg', []), [])
+
+    @patch('listening.music.apple_search')
+    def test_retry_uses_composer_and_nickname_but_verifies_work_number(self, lookup):
+        base = {'kind': 'song', 'artistName': 'Herbert von Karajan', 'collectionName': 'Orchestral works'}
+        lookup.side_effect = [[dict(base, collectionId=1, trackName='Requiem, K. 626')],
+                              [dict(base, collectionId=2, trackName='Jupiter, the Bringer of Jollity'),
+                               dict(base, collectionId=3, trackName='Symphony No. 41, K. 551: IV. Finale')]]
+        albums = work_recordings('Mozart K 551', 'Herbert von Karajan', ['Jupiter', 'K 551'], 'Mozart')
+        self.assertEqual([a['id'] for a in albums], ['itunes-us-3'])
+        self.assertEqual(lookup.call_args.args, ('Mozart Jupiter Herbert von Karajan', 'song'))

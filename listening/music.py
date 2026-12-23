@@ -65,19 +65,31 @@ def apple_albums(query):
     return albums
 
 
-def work_recordings(term, artist, aliases):
+def work_recordings(term, artist, aliases, composer=''):
     query = term if normalize(artist) in normalize(term) else f'{term} {artist}'
-    albums = {}
-    for row in apple_search(query, 'song'):
-        title = row.get('trackName') or ''
-        if row.get('kind') != 'song' or normalize(artist) not in normalize(row.get('artistName') or ''):
-            continue
-        if not any(contains_name(title, alias) for alias in aliases):
-            continue
-        album = apple_collection(row)
-        if album:
-            albums.setdefault(album['id'], dict(album, matchedTrack=title))
-    return list(albums.values())
+    queries = [query]
+    nickname = next((name for name in aliases if not any(c.isdigit() for c in name)), '')
+    if composer and nickname:
+        alternative = f'{composer} {nickname} {artist}'
+        if normalize(alternative) != normalize(query):
+            queries.append(alternative)
+
+    # A nickname can belong to another work (e.g. Holst's Jupiter).
+    numbered = [name for name in aliases if any(c.isdigit() for c in name)]
+    for query in queries:
+        albums = {}
+        for row in apple_search(query, 'song'):
+            title = row.get('trackName') or ''
+            if row.get('kind') != 'song' or not contains_name(row.get('artistName') or '', artist):
+                continue
+            if not any(contains_name(title, name) for name in numbered or aliases):
+                continue
+            album = apple_collection(row)
+            if album:
+                albums.setdefault(album['id'], dict(album, matchedTrack=title))
+        if albums:
+            return list(albums.values())
+    return []
 
 
 def brainz_albums(query):
@@ -130,7 +142,8 @@ def plan_searches(key, model, direction, genre, goals, notes, round_index=0, exc
         'For a request for recordings of a work, suggest three different interpretations if possible. '
         'Prefer relevant listed recordingOptions when they fit the request. For one of those exact recordings set '
         'option to its 1-based number. Otherwise omit option. For a named work also set workAliases to distinctive '
-        'short title or catalogue-number variants as found in English track listings, never just a composer or number. '
+        'nickname and known catalogue-number variants as found in English track listings, never just a composer or number. '
+        'Include the composer surname in composer for classical works. '
         'Use a compact English term (composer and nickname or catalogue number) and a single credited performer '
         'or conductor in artist. In reason give a concrete listening cue in Korean. Keep summary to one short sentence. '
         'Do not claim audiophile consensus or invent review, award, format or mastering facts. '
@@ -155,6 +168,8 @@ def plan_searches(key, model, direction, genre, goals, notes, round_index=0, exc
             names = [v.strip()[:80] for v in aliases[:5] if isinstance(v, str) and len(normalize(v)) >= 3 and not normalize(v).isdigit()]
             if names:
                 searches[-1]['workAliases'] = names
+                if isinstance(search.get('composer'), str):
+                    searches[-1]['composer'] = search['composer'].strip()[:80]
         index = search.get('option')
         if (type(index) is int and 1 <= index <= len(options)
                 and contains_name(options[index - 1]['artists'], search['artist'])):
