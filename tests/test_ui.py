@@ -24,6 +24,35 @@ class UITests(unittest.TestCase):
         self.env.stop()
         self.folder.cleanup()
 
+    def test_jupiter_discovery_shows_three_distinct_recordings_and_evidence(self):
+        from listening.music import recording_options
+        direction = 'Mozart Jupiter album recommended by audiophiles'
+        options = recording_options(direction, [])
+        Store(self.url).save('note', {'kind': '취향', 'content': '합성 테스트 · 관현악 비교'})
+        searches = [{'term': 'Mozart Jupiter', 'artist': artist, 'option': i, 'reason': '4악장 성부 비교'}
+                    for i, artist in enumerate(('Charles Mackerras', 'René Jacobs', 'Claudio Abbado'), 1)]
+        with patch.dict(os.environ, {'OPENAI_API_KEY': 'unit-test'}), patch('listening.music.ai_json',
+                return_value={'summary': '세 연주를 비교해 보세요.', 'searches': searches}) as planner:
+            at = self.AppTest.from_file(self.path, default_timeout=30).run()
+            next(w for w in at.text_area if w.label == '오늘 듣고 싶은 음악').set_value(direction)
+            for w in at.checkbox:
+                if w.label in ('내 감상·취향 원문을 AI 검색 조건에 반영', '이미 들은 음반도 포함'):
+                    w.check()
+            next(w for w in at.button if w.label == '나를 위한 음반 발견하기').click().run()
+        self.assertFalse(at.exception)
+        self.assertFalse(at.error)
+        payload = planner.call_args.args[3]
+        self.assertEqual((payload['direction'], payload['genre'], payload['goals']), (direction, '', []))
+        self.assertTrue(payload['notes'])
+        self.assertEqual(len(options), 3)
+        titles = [w.value for w in at.subheader]
+        for recording in options:
+            self.assertIn(recording['title'], titles)
+            self.assertTrue(any(recording['matchedTrack'] in w.value for w in at.caption))
+        self.assertTrue(any('BBC Music Magazine Awards' in w.value for w in at.markdown))
+        self.assertEqual(len([w for w in at.button if w.label == '이 음반으로 감상 남기기']), 3)
+        self.assertFalse(any('맞는 음반을 확인하지 못' in w.value for w in at.info))
+
     def test_all_sections_and_journal_save(self):
         at = self.AppTest.from_file(self.path, default_timeout=30).run()
         self.assertEqual(len(at.exception), 0)

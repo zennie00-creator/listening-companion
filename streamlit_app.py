@@ -13,7 +13,7 @@ from listening.store import Store, Conflict, now
 from listening.notion_store import NotionStore, NotionError
 from listening.experience import score_rows, IMPRESSIONS, DECISIONS, editorial_selection, reaction_active, album_identity
 from listening.music import (MusicError, apple_albums, brainz_albums, manual_album,
-                              plan_searches, photo_clues, normalize)
+                              plan_searches, photo_clues, normalize, work_recordings, recording_options)
 
 st.set_page_config(page_title='Listening Companion', page_icon='🎧', layout='wide')
 st.markdown('''<style>
@@ -42,6 +42,11 @@ def database(url, backend='postgres', notion_token='', notion_root='', reader_ve
 @st.cache_data(ttl=21600, show_spinner=False)
 def catalogue(query, provider):
     return apple_albums(query) if provider == 'Apple Music' else brainz_albums(query)
+
+
+@st.cache_data(ttl=21600, show_spinner=False)
+def catalogue_recordings(term, artist, aliases):
+    return work_recordings(term, artist, aliases)
 
 
 def parse(value, default=None):
@@ -102,6 +107,14 @@ def render_candidate(album, key, choose=True):
             a.image(album['artwork'], use_container_width=True)
         with b:
             show_album(album)
+            if album.get('matchedTrack'):
+                st.caption('수록곡 · ' + album['matchedTrack'])
+            if album.get('sourceNote'):
+                st.write(album['sourceNote'])
+                for label, url in album['sources'].items():
+                    st.link_button(label, url)
+            if album.get('listeningPoint'):
+                st.write(album['listeningPoint'])
             if album.get('reason'):
                 st.write(album['reason'])
             if choose and st.button('이 음반으로 감상 남기기', key='pick_' + key):
@@ -136,18 +149,28 @@ def find_recommendations(store, notes, api_key, model, request, more=False):
     albums, errors = [], []
     heard = {album_identity(n.get('albumId')) for n in notes if n.get('albumId')}
     skipped = {album_identity(r.get('albumId')) for r in reactions if r.get('action') in ('skip', 'heard', 'known')}
+    guide = {a['id']: a for a in recording_options(request['direction'], seen)}
     for search in plan['searches']:
         try:
-            for album in catalogue(search['term'], 'Apple Music'):
-                artist = normalize(search['artist'])
-                if artist not in normalize(album['artists']):
-                    continue
+            if 'recording' in search:
+                candidates = [search['recording']]
+            elif search.get('workAliases'):
+                tracks = catalogue_recordings(search['term'], search['artist'], search['workAliases'])
+                candidates = sorted(tracks, key=lambda a: a['id'] not in guide)
+            else:
+                candidates = [a for a in catalogue(search['term'], 'Apple Music')
+                              if normalize(search['artist']) in normalize(a['artists'])]
+            added = 0
+            for album in candidates:
                 ident = album_identity(album['id'])
                 if ident in seen or (not request['include_heard'] and ident in heard | skipped):
                     continue
                 if any(a['id'] == album['id'] for a in albums):
                     continue
-                albums.append(dict(album, reason=search['reason'], basisIds=search['basisIds']))
+                albums.append(dict(album | guide.get(album['id'], {}), reason=search['reason'], basisIds=search['basisIds']))
+                added += 1
+                if search.get('workAliases') and added == 2:
+                    break
         except MusicError as error:
             errors.append(str(error))
     st.session_state['recommendations'] = {'plan': plan, 'albums': albums[:12], 'errors': errors,
