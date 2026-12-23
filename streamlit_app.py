@@ -149,7 +149,10 @@ def find_recommendations(store, notes, api_key, model, request, more=False):
     albums, errors = [], []
     heard = {album_identity(n.get('albumId')) for n in notes if n.get('albumId')}
     skipped = {album_identity(r.get('albumId')) for r in reactions if r.get('action') in ('skip', 'heard', 'known')}
-    guide = {a['id']: a for a in recording_options(request['direction'], seen)}
+    excluded = set(seen)
+    if not request['include_heard']:
+        excluded.update(heard | skipped)
+    guide = {a['id']: a for a in recording_options(request['direction'], excluded)}
     for search in plan['searches']:
         try:
             if 'recording' in search:
@@ -163,7 +166,7 @@ def find_recommendations(store, notes, api_key, model, request, more=False):
             added = 0
             for album in candidates:
                 ident = album_identity(album['id'])
-                if ident in seen or (not request['include_heard'] and ident in heard | skipped):
+                if ident in excluded:
                     continue
                 if any(a['id'] == album['id'] for a in albums):
                     continue
@@ -173,6 +176,9 @@ def find_recommendations(store, notes, api_key, model, request, more=False):
                     break
         except MusicError as error:
             errors.append(str(error))
+    if not albums and guide:
+        albums = [dict(album, provider='Apple Music', country='US', userProvided=False) for album in guide.values()]
+        plan = dict(plan, summary='요청에 언급된 작품을 수록한 참고 음반입니다. 발매본별 연주자와 감상 포인트를 비교해 보세요.')
     st.session_state['recommendations'] = {'plan': plan, 'albums': albums[:12], 'errors': errors,
         'request': request, 'round': round_index, 'seen': (seen + [album_identity(a['id']) for a in albums[:12]])[-200:]}
 
