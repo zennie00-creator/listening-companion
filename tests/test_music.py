@@ -145,5 +145,33 @@ class DiscoveryQualityTests(unittest.TestCase):
         from listening.music import editorial_reference_hints
         hints = editorial_reference_hints('대편성 관현악 타격감과 잔향', '클래식', [])
         self.assertTrue(hints)
-        self.assertTrue(all(set(h)=={'work','album','artists'} and '교향곡' in h['work'] for h in hints))
+        self.assertTrue(all(set(h)=={'option','work','album','artists'} and '교향곡' in h['work'] for h in hints))
         self.assertEqual(editorial_reference_hints('늦은 밤 재즈', '재즈', []), [])
+
+    def test_broad_orchestral_sound_fallback_is_dated_and_work_diverse(self):
+        from listening.music import broad_editorial_fallback
+        direction = '대편성 관현악에서 총주의 현악과 타악기의 타격감과 잔향이 듣고 싶어요.'
+        plan = dict(scope='discovery', searches=[dict(term='one',artist='A')])
+        cards = broad_editorial_fallback(direction,'클래식',[],plan)
+        self.assertGreaterEqual(len(cards),3)
+        self.assertNotEqual(cards[0]['referenceWork'], cards[1]['referenceWork'])
+        self.assertTrue(all(a['referenceOnly'] and a['catalogueCheckedAt'] and a['recordingEvidence']['sources'] for a in cards))
+        self.assertEqual(broad_editorial_fallback('말러는 제외하고 관현악 타격감','클래식',[],plan),[])
+        self.assertEqual(broad_editorial_fallback(direction,'재즈',[],plan),[])
+        self.assertEqual(broad_editorial_fallback(direction,'클래식',[],dict(scope='work_comparison',searches=plan['searches'])),[])
+
+    @patch('listening.music.ai_json')
+    def test_editorial_option_uses_number_title_and_credit_not_ai_url(self, planner):
+        from listening.music import editorial_reference_hints, plan_searches
+        direction='대편성 관현악 잔향과 타격감'
+        hint=editorial_reference_hints(direction,'클래식',[])[0]
+        search=dict(term=hint['album'],albumTitle=hint['album'],artist=hint['artists'],editorialOption=hint['option'],url='https://not-a-provider.example')
+        planner.return_value=dict(scope='discovery',searches=[search])
+        plan=plan_searches('test','test',direction,'클래식',[],[])
+        candidate=plan['searches'][0]['editorialReference']
+        self.assertTrue(candidate['url'].startswith('https://music.apple.com/'))
+        self.assertTrue(candidate['referenceOnly'])
+        self.assertNotIn('sound',planner.call_args.args[3]['editorialReferenceHints'][0])
+        planner.return_value=dict(scope='discovery',searches=[dict(search,artist='Different Artist')])
+        plan=plan_searches('test','test',direction,'클래식',[],[])
+        self.assertNotIn('editorialReference',plan['searches'][0])

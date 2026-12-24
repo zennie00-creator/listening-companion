@@ -160,3 +160,20 @@ class DiscoveryFlow(unittest.TestCase):
             self.submit(app,'Mozart Jupiter album recommended by audiophiles','클래식')
         self.assertTrue(app.session_state['recommendations']['albums'])
         self.assertEqual([n['id'] for n in self.store.list('note')],[original['id']])
+
+    def test_broad_live_no_matches_shows_labeled_reference_without_saving(self):
+        from listening.music import broad_editorial_fallback
+        request='대편성 관현악에서 총주의 현악기가 뭉개지지 않고, 타악기의 양감보다는 타격감과 잔향이 잘 느껴지는 음반을 추천해줘.'
+        plan={'scope':'discovery','searches':[dict(term='Unavailable recording',artist='Example Artist',albumTitle='Unavailable recording')]}
+        first=broad_editorial_fallback(request,'클래식',[],plan)[0]
+        original=self.store.save('note',dict(content='합성 기청취',albumId='itunes-us-'+first['id'],albumTitle=first['title'],albumArtists=first['artists']))
+        app=self.start()
+        next(w for w in app.checkbox if w.label=='이번 요청을 감상 방향으로 저장').uncheck()
+        with patch('listening.music.ai_json',return_value=plan), patch('listening.music.discover_album',return_value=[]):
+            self.submit(app,request,'클래식')
+        result=app.session_state['recommendations']
+        self.assertEqual(len(result['albums']),3)
+        self.assertNotIn(first['id'],[a['id'] for a in result['albums']])
+        self.assertTrue(all(a['referenceOnly'] for a in result['albums']))
+        self.assertIn('참고 음반',result['plan']['summary'])
+        self.assertEqual([n['id'] for n in self.store.list('note')],[original['id']])

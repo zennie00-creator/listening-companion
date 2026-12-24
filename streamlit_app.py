@@ -15,7 +15,7 @@ from listening.experience import score_rows, IMPRESSIONS, DECISIONS, editorial_s
 from listening.music import (MusicError, apple_albums, brainz_albums, manual_album,
                               discover_album, edition_keys, plan_searches, photo_clues, normalize, work_recordings, recording_options,
                               discovery_budget, remaining_discovery_time, broad_discovery, varied_searches,
-                              performer_key, sound_requested, listening_cue, recording_evidence)
+                              performer_key, sound_requested, listening_cue, recording_evidence, broad_editorial_fallback)
 
 st.set_page_config(page_title='Listening Companion', page_icon='🎧', layout='wide')
 st.markdown('''<style>
@@ -113,6 +113,9 @@ def render_candidate(album, key, choose=True):
             a.caption('공식 재킷 미확인')
         with b:
             show_album(album)
+            if album.get('referenceOnly'):
+                st.caption('참고 음반 · 카탈로그 페이지 확인일 ' + album.get('catalogueCheckedAt', '미상') + ' · 현재 제공·재생 여부 미확인')
+                st.caption('자료 대상 작품 · ' + album.get('referenceWork', ''))
             if album.get('matchedTrack'):
                 st.caption('수록곡 · ' + album['matchedTrack'])
                 if album.get('matchedArtists'):
@@ -206,7 +209,9 @@ def _find_recommendations(store, notes, api_key, model, request, more):
             if broad and artist_key in artist_keys:
                 continue
             try:
-                if 'recording' in search:
+                if 'editorialReference' in search:
+                    candidates = [search['editorialReference']]
+                elif 'recording' in search:
                     candidates = [search['recording']]
                 elif search.get('workAliases'):
                     tracks = catalogue_recordings(search['term'], search['artist'], search['workAliases'], search.get('composer', ''))
@@ -258,6 +263,28 @@ def _find_recommendations(store, notes, api_key, model, request, more):
     if not albums and guide:
         albums = [dict(album, provider='Apple Music', country='US', userProvided=False) for album in guide.values()]
         plan = dict(plan, summary='요청에 언급된 작품을 수록한 참고 음반입니다. 발매본별 연주자와 감상 포인트를 비교해 보세요.')
+    if len(albums) < 3 and not guide and audio:
+        # When the live catalogue fails, provide dated editorial references only
+        # for a compatible broad orchestral request. No additional network/API
+        # call or manufactured claim; preserve all heard/seen exclusions.
+        refs = broad_editorial_fallback(request['direction'], request['genre'], request['goals'], plan)
+        added = 0
+        for candidate in refs:
+            if len(albums) >= 3:
+                break
+            ident = album_identity(candidate['id'])
+            keys = edition_keys(candidate)
+            credit = performer_key(candidate['artists'])
+            if ident in excluded or keys & excluded_keys or credit in credit_keys or any(album_identity(a['id']) == ident for a in albums):
+                continue
+            albums.append(candidate)
+            excluded_keys.update(keys)
+            credit_keys.add(credit)
+            added += 1
+        if added:
+            plan = dict(plan, summary=('실시간 검색 후보와 기존 검증 자료의 참고 음반을 함께 표시합니다.'
+                                      if len(albums) > added else
+                                      '실시간 검색에서 확인한 음반이 없어 기존 검증 자료의 참고 음반을 표시합니다.'))
     st.session_state['recommendations'] = {'plan': plan, 'albums': albums[:3], 'errors': list(dict.fromkeys(errors)),
         'request': request, 'round': round_index,
         'seenEditions': sorted(prior_keys.union(*(edition_keys(a) for a in albums[:3]))), 'seen': (seen + [album_identity(a['id']) for a in albums[:3]])[-200:]}
