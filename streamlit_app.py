@@ -13,7 +13,9 @@ from listening.store import Store, Conflict, now
 from listening.notion_store import NotionStore, NotionError
 from listening.experience import score_rows, IMPRESSIONS, DECISIONS, editorial_selection, reaction_active, album_identity
 from listening.music import (MusicError, apple_albums, brainz_albums, manual_album,
-                              discover_album, edition_keys, plan_searches, photo_clues, normalize, work_recordings, recording_options)
+                              discover_album, edition_keys, plan_searches, photo_clues, normalize, work_recordings, recording_options,
+                              discovery_budget, remaining_discovery_time, broad_discovery, varied_searches,
+                              performer_key, sound_requested, listening_cue, recording_evidence)
 
 st.set_page_config(page_title='Listening Companion', page_icon='🎧', layout='wide')
 st.markdown('''<style>
@@ -107,6 +109,8 @@ def render_candidate(album, key, choose=True):
         a, b = st.columns([1, 3])
         if album.get('artwork'):
             a.image(album['artwork'], use_container_width=True)
+        else:
+            a.caption('공식 재킷 미확인')
         with b:
             show_album(album)
             if album.get('matchedTrack'):
@@ -119,8 +123,23 @@ def render_candidate(album, key, choose=True):
                     st.link_button(label, url)
             if album.get('listeningPoint'):
                 st.write(album['listeningPoint'])
+            evidence = album.get('recordingEvidence')
+            if evidence:
+                with st.expander('녹음 자료 · 확인된 판본'):
+                    st.caption('자료 대상 작품 · ' + evidence.get('work', ''))
+                    st.write(evidence.get('sound', ''))
+                    for source in evidence.get('sources', []):
+                        st.link_button(source['title'], source['url'])
+                        st.caption(source.get('scope', ''))
+            if album.get('soundRequested'):
+                if not (evidence or album.get('sourceNote')):
+                    st.caption('이 판본의 요청 음향 특성은 독립 자료에서 확인하지 못했습니다.')
+                else:
+                    st.caption('녹음 자료와 별개로 해당 스트리밍 마스터의 음질 및 내 시스템에서의 재생은 확인하지 않았습니다.')
             if album.get('reason'):
-                st.write('AI 청취 제안 · ' + album['reason'])
+                st.write(('AI 청취 제안 · 음질 미검증 · ' if album.get('soundRequested') else 'AI 청취 제안 · ') + album['reason'])
+            elif album.get('soundRequested') and not album.get('listeningPoint'):
+                st.caption('구체적인 청취 지점은 아직 확인하지 못했습니다.')
             if choose and st.button('이 음반으로 감상 남기기', key='pick_' + key):
                 choose_album(album)
 
@@ -135,10 +154,15 @@ def save_reaction(store, album, action):
 
 
 def find_recommendations(store, notes, api_key, model, request, more=False):
+    with discovery_budget():
+        return _find_recommendations(store, notes, api_key, model, request, more)
+
+
+def _find_recommendations(store, notes, api_key, model, request, more):
     if not api_key:
         raise MusicError('AI 키가 연결되지 않았습니다. 아래의 음반 직접 검색과 리뷰 음반 비교를 사용할 수 있습니다.')
     text = '\n'.join(filter(None, [request['direction'].strip(), '오늘 듣고 싶은 장르: ' + request['genre'].strip() if request['genre'].strip() else '']))
-    if text and st.session_state.get('last_saved_direction') != text:
+    if request.get('save_direction', True) and text and st.session_state.get('last_saved_direction') != text:
         store.save('note', {'kind': '감상 방향', 'content': text})
         st.session_state['last_saved_direction'] = text
     reactions = [r for r in store.list('reaction') if reaction_active(r)]
@@ -167,8 +191,20 @@ def find_recommendations(store, notes, api_key, model, request, more=False):
         excluded.update(heard | skipped)
     guide = {a['id']: a for a in recording_options(request['direction'], excluded)
              if not edition_keys(a) & excluded_keys}
+    broad = not guide and broad_discovery(request['direction'], plan)
+    audio = sound_requested(request['direction'], request['goals'])
+    artist_keys, credit_keys = set(), set()
+
     def resolve(searches):
-        for search in searches:
+        for search in varied_searches(searches, broad):
+            if len(albums) >= 3:
+                break
+            if remaining_discovery_time() < 1:
+                errors.append('추천 검색 시간 한도에 도달했습니다. 확인된 후보만 표시합니다.')
+                break
+            artist_key = normalize(search['artist'])
+            if broad and artist_key in artist_keys:
+                continue
             try:
                 if 'recording' in search:
                     candidates = [search['recording']]
@@ -188,31 +224,43 @@ def find_recommendations(store, notes, api_key, model, request, more=False):
                     if ident in excluded or normalize(album.get('matchedArtists') or album['artists']) in excluded_credits:
                         continue
                     keys = edition_keys(album)
-                    if keys & excluded_keys or any(a['id'] == album['id'] for a in albums):
+                    credit = performer_key(album.get('matchedArtists') or album['artists'])
+                    if keys & excluded_keys or any(a['id'] == album['id'] for a in albums) or (broad and credit and credit in credit_keys):
                         continue
                     excluded_keys.update(keys)
-                    albums.append(dict(album | guide.get(album['id'], {}), reason=search['reason'], basisIds=search['basisIds']))
+                    artist_keys.add(artist_key)
+                    credit_keys.add(credit)
+                    candidate = dict(album | guide.get(album['id'], {}), basisIds=search['basisIds'],
+                                     reason=listening_cue(search['reason']) if audio else search['reason'])
+                    if audio:
+                        candidate['soundRequested'] = True
+                        evidence = recording_evidence(candidate)
+                        if evidence:
+                            candidate['recordingEvidence'] = evidence
+                    albums.append(candidate)
                     break
             except MusicError as error:
                 errors.append(str(error))
 
     resolve(plan['searches'])
-    if len(albums) < 2 and not guide and not any(s.get('workAliases') for s in plan['searches']):
+    wants_more = (broad and len(albums) < 3) or (len(albums) < 2 and not any(s.get('workAliases') for s in plan['searches']))
+    if wants_more and not guide and remaining_discovery_time() >= 16:
         tried = ', '.join(s['artist'] + ' / ' + s['term'] for s in plan['searches'])
         direction = request['direction'] + '\n같은 조건에서 앞서 검색한 다음 음반 이외의 후보를 골라주세요: ' + tried
+        if broad:
+            direction += '\n다른 지휘자·연주자·악단을 우선해 주세요.'
         try:
             alternatives = plan_searches(api_key, model, direction, request['genre'], request['goals'], history,
-                                         round_index=round_index + 1, exclude=seen)
-            resolve([s for s in alternatives['searches'] if s['artist'].casefold() not in
-                     {a['artists'].casefold() for a in albums}])
+                                          round_index=round_index + 1, exclude=seen)
+            resolve(alternatives['searches'])
         except MusicError as error:
             errors.append(str(error))
     if not albums and guide:
         albums = [dict(album, provider='Apple Music', country='US', userProvided=False) for album in guide.values()]
         plan = dict(plan, summary='요청에 언급된 작품을 수록한 참고 음반입니다. 발매본별 연주자와 감상 포인트를 비교해 보세요.')
-    st.session_state['recommendations'] = {'plan': plan, 'albums': albums[:12], 'errors': errors,
+    st.session_state['recommendations'] = {'plan': plan, 'albums': albums[:3], 'errors': list(dict.fromkeys(errors)),
         'request': request, 'round': round_index,
-        'seenEditions': sorted(prior_keys.union(*(edition_keys(a) for a in albums[:12]))), 'seen': (seen + [album_identity(a['id']) for a in albums[:12]])[-200:]}
+        'seenEditions': sorted(prior_keys.union(*(edition_keys(a) for a in albums[:3]))), 'seen': (seen + [album_identity(a['id']) for a in albums[:3]])[-200:]}
 
 
 def discover(store, notes, api_key, model):
@@ -225,9 +273,10 @@ def discover(store, notes, api_key, model):
         goals = st.multiselect('오늘의 청취 경험', GOALS)
         use_history = st.checkbox('내 감상·취향 원문을 AI 검색 조건에 반영', value=False)
         include_heard = st.checkbox('이미 들은 음반도 포함', value=False)
+        save_direction = st.checkbox('이번 요청을 감상 방향으로 저장', value=True)
         submitted = st.form_submit_button('나를 위한 음반 발견하기', type='primary')
-    request = {'direction': direction, 'genre': genre, 'goals': goals, 'use_history': use_history, 'include_heard': include_heard}
-    st.caption('발견하기를 누르면 오늘의 요청을 감상 방향으로 보존합니다. 들은 사실과 좋아하는 취향은 구분합니다.')
+    request = {'direction': direction, 'genre': genre, 'goals': goals, 'use_history': use_history, 'include_heard': include_heard, 'save_direction': save_direction}
+    st.caption('감상 방향 저장을 끄면 음반 추천만 확인할 수 있습니다. 들은 사실과 좋아하는 취향은 구분합니다.')
     if submitted:
         try:
             with st.spinner('오늘의 요청을 해석하고 실제 카탈로그에서 찾고 있습니다…'):
@@ -248,7 +297,7 @@ def discover(store, notes, api_key, model):
         elif not result['albums']:
             st.info('이번 검색에서 맞는 음반을 확인하지 못했습니다. 음반이 존재하지 않는다는 뜻은 아닙니다.')
         elif len(result['albums']) < 3:
-            st.caption('현재 조건에서 확인한 후보만 표시합니다.')
+            st.caption('현재 조건에서 확인한 후보만 표시합니다. 확인되지 않은 후보로 개수를 채우지 않습니다.')
         for album in result['albums']:
             render_candidate(album, 'recommend_' + album['id'])
             if album.get('basisIds'):

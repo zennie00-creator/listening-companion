@@ -108,3 +108,55 @@ class DiscoveryFlow(unittest.TestCase):
             next(w for w in app.button if w.label=='다른 후보 찾아보기').click().run()
             self.assertFalse(app.session_state['recommendations']['albums'])
             self.assertTrue(any('새로운 음반' in w.value for w in app.info))
+
+    def test_live_sound_regression_uses_diverse_candidates_and_qualified_cues(self):
+        initial = {'scope':'discovery','summary':'대편성 비교','searches':[
+            {'term':'Mahler 2','albumTitle':'Mahler 2','artist':'Leonard Bernstein',
+             'reason':'현악기 각 음이 명확하게 들리며 타격감과 잔향이 잘 표현되어 좋습니다.'},
+            {'term':'Mahler 5','albumTitle':'Mahler 5','artist':'Leonard Bernstein',
+             'reason':'타악기의 타격감과 잔향을 명확하게 들을 수 있습니다.'},
+        ]}
+        alternative = {'scope':'discovery','searches':[
+            {'term':'Other','albumTitle':'Other','artist':'Other Conductor',
+             'reason':'4악장 총주 직후 현악과 목관 사이의 균형을 비교해 보세요.'},
+            {'term':'Third','albumTitle':'Third','artist':'Third Conductor',
+             'reason':'도입부 금관이 들어온 뒤 현악을 따라가 보세요.'},
+        ]}
+        def resolve(title, artist, lookup):
+            ident = {'Mahler 2':1707376711,'Mahler 5':199992897,'Other':900001,'Third':900002}[title]
+            return [dict(id=f'itunes-us-{ident}',title=title,artists=artist,
+                         url=f'https://music.apple.com/us/album/{ident}',provider='Apple Music')]
+        app=self.start()
+        with patch('listening.music.ai_json', side_effect=[initial,alternative]) as planner, \
+             patch('listening.music.discover_album', side_effect=resolve) as catalogue:
+            self.submit(app,'대편성 관현악에서 총주의 현악과 타악기의 타격감과 잔향을 듣고 싶어요.','클래식')
+        cards = app.session_state['recommendations']['albums']
+        self.assertEqual([a['title'] for a in cards], ['Mahler 2','Other','Third'])
+        self.assertEqual(cards[0]['reason'], '')
+        self.assertTrue(cards[1]['reason'])
+        self.assertTrue(any('독립 자료에서 확인하지 못했습니다' in w.value for w in app.caption))
+        self.assertEqual(planner.call_count, 2)
+        self.assertNotIn('Mahler 5', [c.args[0] for c in catalogue.call_args_list])
+
+    def test_discovery_errors_are_unique_and_dont_mask_partial_cards(self):
+        initial = {'scope':'discovery','searches':[
+            {'term':'First','artist':'First artist','albumTitle':'First','reason':'도입부를 들어 보세요.'},
+            {'term':'Bad','artist':'Second artist','albumTitle':'Bad'},
+            {'term':'Bad2','artist':'Third artist','albumTitle':'Bad2'}]}
+        first = dict(id='itunes-us-1001',title='First',artists='First artist',
+                     url='https://music.apple.com/us/album/1001')
+        app=self.start()
+        with patch('listening.music.ai_json', side_effect=[initial,{'clarification':'추가 후보 없음','searches':[]}]), \
+             patch('listening.music.discover_album',side_effect=[[first],MusicError('catalogue failure'),MusicError('catalogue failure')]):
+            self.submit(app,'새 관현악 음반을 듣고 싶어요.','클래식')
+        self.assertEqual(app.session_state['recommendations']['errors'], ['catalogue failure'])
+        self.assertEqual(len(app.session_state['recommendations']['albums']),1)
+
+    def test_discovery_only_mode_does_not_save_direction(self):
+        original = self.store.save('note', dict(content='기존 합성 기록'))
+        app=self.start()
+        next(w for w in app.checkbox if w.label=='이번 요청을 감상 방향으로 저장').uncheck()
+        with patch('listening.music.ai_json', return_value={'searches':[dict(term='Jupiter',artist='Mackerras',option=1)]}):
+            self.submit(app,'Mozart Jupiter album recommended by audiophiles','클래식')
+        self.assertTrue(app.session_state['recommendations']['albums'])
+        self.assertEqual([n['id'] for n in self.store.list('note')],[original['id']])
