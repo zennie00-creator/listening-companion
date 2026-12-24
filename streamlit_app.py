@@ -13,7 +13,7 @@ from listening.store import Store, Conflict, now
 from listening.notion_store import NotionStore, NotionError
 from listening.experience import score_rows, IMPRESSIONS, DECISIONS, editorial_selection, reaction_active, album_identity
 from listening.music import (MusicError, apple_albums, brainz_albums, manual_album,
-                              discover_album, plan_searches, photo_clues, normalize, work_recordings, recording_options)
+                              discover_album, edition_keys, plan_searches, photo_clues, normalize, work_recordings, recording_options)
 
 st.set_page_config(page_title='Listening Companion', page_icon='🎧', layout='wide')
 st.markdown('''<style>
@@ -85,6 +85,8 @@ def show_album(album):
     if album.get('userProvided'):
         st.caption('직접 입력한 정보 · 카탈로그 대조와 재생 가능 여부는 확인하지 않았습니다.')
     if album.get('url') and urlsplit(album['url']).scheme == 'https':
+        if album.get('provider') == 'Apple Music' and album.get('country') == 'US':
+            st.caption('미국 Apple Music 카탈로그 · 한국 스토어 제공 여부 미확인')
         st.link_button(album.get('provider', '음반 페이지') + '에서 확인 ↗', album['url'])
 
 
@@ -109,6 +111,8 @@ def render_candidate(album, key, choose=True):
             show_album(album)
             if album.get('matchedTrack'):
                 st.caption('수록곡 · ' + album['matchedTrack'])
+                if album.get('matchedArtists'):
+                    st.caption('이 수록곡의 연주 · ' + album['matchedArtists'])
             if album.get('sourceNote'):
                 st.write(album['sourceNote'])
                 for label, url in album['sources'].items():
@@ -116,7 +120,7 @@ def render_candidate(album, key, choose=True):
             if album.get('listeningPoint'):
                 st.write(album['listeningPoint'])
             if album.get('reason'):
-                st.write(album['reason'])
+                st.write('AI 청취 제안 · ' + album['reason'])
             if choose and st.button('이 음반으로 감상 남기기', key='pick_' + key):
                 choose_album(album)
 
@@ -126,7 +130,7 @@ def save_reaction(store, album, action):
     current = matches[0] if matches else None
     ident = current['id'] if current else hashlib.sha256(album['id'].encode()).hexdigest()
     value = 'clear' if current and current.get('action') == action else action
-    store.save('reaction', dict(current or {}, id=ident, albumId=album['id'], albumTitle=album['title'], albumArtists=album['artists'], action=value), current.get('revision') if current else None)
+    store.save('reaction', dict(current or {}, id=ident, albumId=album['id'], albumDetails=json.dumps({k: album.get(k) for k in ('matchedTrack', 'matchedArtists')}), albumTitle=album['title'], albumArtists=album['artists'], action=value), current.get('revision') if current else None)
     return value
 
 
@@ -146,13 +150,23 @@ def find_recommendations(store, notes, api_key, model, request, more=False):
     round_index = previous.get('round', 0) + 1 if more else 0
     plan = plan_searches(api_key, model, request['direction'], request['genre'], request['goals'], history,
                          round_index=round_index, exclude=seen)
+    if plan.get('clarification'):
+        st.session_state['recommendations'] = dict(plan=plan, albums=[], errors=[], request=request,
+                                                    round=round_index, seen=seen)
+        return
     albums, errors = [], []
     heard = {album_identity(n.get('albumId')) for n in notes if n.get('albumId')}
     skipped = {album_identity(r.get('albumId')) for r in reactions if r.get('action') in ('skip', 'heard', 'known')}
     excluded = set(seen)
+    prior_keys = set(previous.get('seenEditions', [])) if more else set()
+    excluded_keys = prior_keys.copy()
     if not request['include_heard']:
+        for item in notes + [r for r in reactions if r.get('action') in ('skip', 'heard', 'known')]:
+            if item.get('albumId'):
+                excluded_keys.update(edition_keys(note_album(item) or {}))
         excluded.update(heard | skipped)
-    guide = {a['id']: a for a in recording_options(request['direction'], excluded)}
+    guide = {a['id']: a for a in recording_options(request['direction'], excluded)
+             if not edition_keys(a) & excluded_keys}
     def resolve(searches):
         for search in searches:
             try:
@@ -164,19 +178,21 @@ def find_recommendations(store, notes, api_key, model, request, more=False):
                 elif search.get('albumTitle'):
                     candidates = discover_album(search['albumTitle'], search['artist'], catalogue)
                 else:
-                    candidates = [a for a in catalogue(search['term'], 'Apple Music')
-                                  if normalize(search['artist']) in normalize(a['artists'])]
-                added = 0
+                    candidates = discover_album(search['term'], search['artist'], catalogue)
+                # If the catalogue also lists an excluded pressing, keep that
+                # performance out of the comparison even under another release ID.
+                excluded_credits = {normalize(a.get('matchedArtists') or a['artists']) for a in candidates
+                                    if album_identity(a['id']) in excluded and a.get('matchedTrack')}
                 for album in candidates:
                     ident = album_identity(album['id'])
-                    if ident in excluded:
+                    if ident in excluded or normalize(album.get('matchedArtists') or album['artists']) in excluded_credits:
                         continue
-                    if any(a['id'] == album['id'] for a in albums):
+                    keys = edition_keys(album)
+                    if keys & excluded_keys or any(a['id'] == album['id'] for a in albums):
                         continue
+                    excluded_keys.update(keys)
                     albums.append(dict(album | guide.get(album['id'], {}), reason=search['reason'], basisIds=search['basisIds']))
-                    added += 1
-                    if added >= (2 if search.get('workAliases') else 1):
-                        break
+                    break
             except MusicError as error:
                 errors.append(str(error))
 
@@ -195,7 +211,8 @@ def find_recommendations(store, notes, api_key, model, request, more=False):
         albums = [dict(album, provider='Apple Music', country='US', userProvided=False) for album in guide.values()]
         plan = dict(plan, summary='요청에 언급된 작품을 수록한 참고 음반입니다. 발매본별 연주자와 감상 포인트를 비교해 보세요.')
     st.session_state['recommendations'] = {'plan': plan, 'albums': albums[:12], 'errors': errors,
-        'request': request, 'round': round_index, 'seen': (seen + [album_identity(a['id']) for a in albums[:12]])[-200:]}
+        'request': request, 'round': round_index,
+        'seenEditions': sorted(prior_keys.union(*(edition_keys(a) for a in albums[:12]))), 'seen': (seen + [album_identity(a['id']) for a in albums[:12]])[-200:]}
 
 
 def discover(store, notes, api_key, model):
@@ -216,14 +233,22 @@ def discover(store, notes, api_key, model):
             with st.spinner('오늘의 요청을 해석하고 실제 카탈로그에서 찾고 있습니다…'):
                 find_recommendations(store, notes, api_key, model, request)
         except MusicError as error:
+            st.session_state.pop('recommendations', None)
             st.error(str(error))
     result = st.session_state.get('recommendations')
     if result:
         st.info(result['plan']['summary'])
         for error in result['errors']:
             st.warning(error)
-        if not result['albums']:
+        if result['plan'].get('clarification'):
+            st.caption('위 입력란에서 조건을 보완하고 다시 검색해 주세요.')
+            return
+        if result['round'] and not result['albums']:
+            st.info('앞서 표시한 후보를 제외하고 새로운 음반을 확인하지 못했습니다.')
+        elif not result['albums']:
             st.info('이번 검색에서 맞는 음반을 확인하지 못했습니다. 음반이 존재하지 않는다는 뜻은 아닙니다.')
+        elif len(result['albums']) < 3:
+            st.caption('현재 조건에서 확인한 후보만 표시합니다.')
         for album in result['albums']:
             render_candidate(album, 'recommend_' + album['id'])
             if album.get('basisIds'):
@@ -393,6 +418,8 @@ def journal(store, environments, api_key, model, current=None):
     chosen = st.session_state.get(album_key) or (dict(note_album(current), id=current.get('albumId')) if current and note_album(current) else None)
     if chosen:
         with st.container(border=True):
+            if chosen.get('artwork'):
+                st.image(chosen['artwork'], width=160)
             show_album(chosen)
     with st.expander('음반 찾기 · 선택 사항', expanded=False):
         search_panel('journal_' + editor, initial_query=(current or {}).get('albumHint') or '', album_key=album_key)
@@ -458,7 +485,7 @@ def journal(store, environments, api_key, model, current=None):
                            albumHint=hint, environmentId=environment_id or None, environmentSnapshot=snapshot)
             if album:
                 payload.update(albumId=album['id'], albumTitle=album['title'], albumArtists=album['artists'],
-                    albumDetails=json.dumps({k: album.get(k) for k in ('url', 'provider', 'releaseDate', 'catalogueNumbers', 'country', 'userProvided')}, ensure_ascii=False))
+                    albumDetails=json.dumps({k: album.get(k) for k in ('url', 'artwork', 'matchedTrack', 'matchedArtists', 'provider', 'releaseDate', 'catalogueNumbers', 'country', 'userProvided')}, ensure_ascii=False))
                 if album.get('pointId'):
                     payload['pointId'] = album['pointId']
             if picture:
