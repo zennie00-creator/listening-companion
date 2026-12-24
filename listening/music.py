@@ -124,16 +124,73 @@ def listening_cue(reason):
     return text if action and moment else ''
 
 
-def editorial_reference_hints(direction, genre, goals):
-    """Metadata-only leads for sound requests; review text never enters the model."""
+def editorial_options(direction, genre, goals):
+    """Metadata-only leads, from an already reviewed local catalogue."""
     if not sound_requested(direction, goals):
         return []
     items = json.loads((Path(__file__).resolve().parents[1] / 'data/curated-albums.json').read_text())
     orchestral = any(normalize(word) in normalize(direction + ' ' + genre) for word in ('관현악', '대편성', 'orchestra', 'orchestral'))
     if orchestral:
         items = [item for item in items if '교향곡' in item.get('work', '')]
-    return [{'work': item['work'], 'album': item['album'], 'artists': item['artists']}
-            for item in items[:12]]
+        if any(normalize(word) in normalize(direction) for word in ('대편성','large orchestra','large-scale')):
+            items = [item for item in items if '체임버' not in item.get('artists', '')]
+    return items[:12]
+
+
+def editorial_reference_hints(direction, genre, goals):
+    return [{'option': i, 'work': item['work'], 'album': item['album'], 'artists': item['artists']}
+            for i, item in enumerate(editorial_options(direction, genre, goals), 1)]
+
+
+def editorial_candidate(item):
+    """Reference with dated catalogue evidence, not a new live lookup or AI verdict."""
+    cat = item.get('catalogue', {})
+    url = cat.get('url', '')
+    ident = str(cat.get('id', ''))
+    if cat.get('status') != 'page-confirmed' or not ident.isdecimal() or urlsplit(url).hostname != 'music.apple.com':
+        return None
+    if urlsplit(url).path.rstrip('/').split('/')[-1] != ident:
+        return None
+    artwork = item.get('artwork', {})
+    arturl = artwork.get('url', '') if isinstance(artwork, dict) else ''
+    if not (urlsplit(arturl).hostname or '').endswith('.mzstatic.com'):
+        arturl = ''
+    points = item.get('points', [])
+    return {'id': ident, 'title': item['album'], 'artists': item['artists'], 'url': url,
+            'artwork': arturl, 'provider': 'Apple Music', 'country': cat.get('storefront', '').upper(),
+            'userProvided': False, 'referenceOnly': True, 'catalogueCheckedAt': cat.get('checkedAt', ''),
+            'referenceWork': item['work'], 'soundRequested': True,
+            'recordingEvidence': {k: item[k] for k in ('work', 'sound', 'sources') if k in item},
+            'listeningPoint': (points[0].get('where','') + ' · ' + points[0].get('question','')) if points else ''}
+
+
+def broad_editorial_fallback(direction, genre, goals, plan):
+    """Only supplement an open orchestral sound exploration, never exact/ambiguous requests."""
+    if not broad_discovery(direction, plan) or plan.get('clarification'):
+        return []
+    if not any(normalize(word) in normalize(direction) for word in ('관현악','대편성','orchestra','orchestral')):
+        return []
+    if genre.strip() and normalize(genre) not in ('', normalize('클래식'), 'classical', 'orchestral'):
+        return []
+    # Avoid silently ignoring explicit exclusions or composer/work requirements.
+    if re.search(r'제외|말고|빼고|곡만|작품만|\b(?:except|without|only|exclude)\b', direction, re.I):
+        return []
+    items = editorial_options(direction, genre, goals)
+    named = [k for item in items for k in item.get('keywords', [])
+             if len(normalize(k)) >= 3 and k not in ('교향곡','오케스트라','orchestra')]
+    if any(contains_name(direction, name) for name in named):
+        return []
+    # Round-robin works first; then different performers/editions. Audio-related
+    # sources are prioritized, not represented as verified streaming sound.
+    groups = {}
+    for item in sorted(items, key=lambda row: 'sound' not in row.get('tags', [])):
+        groups.setdefault(item['workId'], []).append(item)
+    ordered = []
+    while any(groups.values()):
+        for group in groups.values():
+            if group:
+                ordered.append(group.pop(0))
+    return [candidate for item in ordered if (candidate := editorial_candidate(item))]
 
 
 def recording_evidence(album):
@@ -325,6 +382,7 @@ def discover_album(title, artist, lookup):
 
 def plan_searches(key, model, direction, genre, goals, notes, round_index=0, exclude=None):
     options = recording_options(direction, exclude or [])
+    references = editorial_options(direction, genre, goals)
     result = ai_json(key, model,
         'Return JSON with summary (Korean), scope (discovery, work_comparison, artist_focus or exact_album), '
         'and searches (1-4 objects with term, artist, reason, basisIds). '
@@ -334,14 +392,17 @@ def plan_searches(key, model, direction, genre, goals, notes, round_index=0, exc
         'For requested sound traits, give a short question or listening instruction identifying a movement, passage or instrument interaction, '
         'not a restatement of the request or an assertion about the recording. If unsure of a specific cue, omit reason. '
         'Do not assert a venue, engineer, recording quality or critical opinion. '
-        'editorialReferenceHints contains optional catalogue titles and credits with independent editorial material available inside the app. '
-        'Use them as leads only when relevant to the request, not proof of sound quality. Never invent a source. '
+        'editorialReferenceHints contains optional numbered catalogue titles and credits with independent editorial material available inside the app. '
+        'When an exact listed reference is relevant, return its editorialOption number, the corresponding albumTitle and artist exactly as listed. '
+        'Use the hints as leads only when relevant, not proof of sound quality. Never invent a source. '
         'Use positive preference evidence from notes including sonicNotes; name the musical difference in reason. '
         'For an occasion, mood or genre request without a specific work, propose distinct real albums: '
         'use scope discovery, aim for three or four distinct principal performers or ensembles, and vary composers and works '
         'where compatible with the request. Do not fill broad discovery with one conductor, artist or orchestra. '
         'supply albumTitle (official title without edition suffix), artist (one credited performer in catalogue spelling), '
-        'term (album title), and omit workAliases. Cover the requested genre alternatives when possible. '
+        'term (album title), and omit workAliases for non-classical albums. For a chosen classical composition, even in a broad request, '
+        'prefer composer and distinctive workAliases so the actual track can be verified even when an album title is different or part of an anthology. '
+        'Cover the requested genre alternatives when possible. '
         'Explain a listening choice specific to that album and occasion in Korean. '
         'For a request for recordings of a work, use scope work_comparison and suggest three different interpretations if possible; '
         'use artist_focus when a performer or conductor is specifically requested. '
@@ -384,6 +445,14 @@ def plan_searches(key, model, direction, genre, goals, notes, round_index=0, exc
                 searches[-1]['workAliases'] = names
                 if isinstance(search.get('composer'), str):
                     searches[-1]['composer'] = search['composer'].strip()[:80]
+        editorial_index = search.get('editorialOption')
+        if type(editorial_index) is int and 1 <= editorial_index <= len(references):
+            item = references[editorial_index - 1]
+            if (normalize(search['artist']) == normalize(item['artists'])
+                    and isinstance(title, str) and normalize(title) == normalize(item['album'])):
+                candidate = editorial_candidate(item)
+                if candidate and album_identity(candidate['id']) not in (exclude or []):
+                    searches[-1]['editorialReference'] = candidate
         index = search.get('option')
         if (type(index) is int and 1 <= index <= len(options)
                 and contains_name(options[index - 1]['artists'], search['artist'])):
