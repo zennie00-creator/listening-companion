@@ -153,29 +153,42 @@ def find_recommendations(store, notes, api_key, model, request, more=False):
     if not request['include_heard']:
         excluded.update(heard | skipped)
     guide = {a['id']: a for a in recording_options(request['direction'], excluded)}
-    for search in plan['searches']:
+    def resolve(searches):
+        for search in searches:
+            try:
+                if 'recording' in search:
+                    candidates = [search['recording']]
+                elif search.get('workAliases'):
+                    tracks = catalogue_recordings(search['term'], search['artist'], search['workAliases'], search.get('composer', ''))
+                    candidates = sorted(tracks, key=lambda a: a['id'] not in guide)
+                elif search.get('albumTitle'):
+                    candidates = discover_album(search['albumTitle'], search['artist'], catalogue)
+                else:
+                    candidates = [a for a in catalogue(search['term'], 'Apple Music')
+                                  if normalize(search['artist']) in normalize(a['artists'])]
+                added = 0
+                for album in candidates:
+                    ident = album_identity(album['id'])
+                    if ident in excluded:
+                        continue
+                    if any(a['id'] == album['id'] for a in albums):
+                        continue
+                    albums.append(dict(album | guide.get(album['id'], {}), reason=search['reason'], basisIds=search['basisIds']))
+                    added += 1
+                    if added >= (2 if search.get('workAliases') else 1):
+                        break
+            except MusicError as error:
+                errors.append(str(error))
+
+    resolve(plan['searches'])
+    if len(albums) < 2 and not guide and not any(s.get('workAliases') for s in plan['searches']):
+        tried = ', '.join(s['artist'] + ' / ' + s['term'] for s in plan['searches'])
+        direction = request['direction'] + '\n같은 조건에서 앞서 검색한 다음 음반 이외의 후보를 골라주세요: ' + tried
         try:
-            if 'recording' in search:
-                candidates = [search['recording']]
-            elif search.get('workAliases'):
-                tracks = catalogue_recordings(search['term'], search['artist'], search['workAliases'], search.get('composer', ''))
-                candidates = sorted(tracks, key=lambda a: a['id'] not in guide)
-            elif search.get('albumTitle'):
-                candidates = discover_album(search['albumTitle'], search['artist'], catalogue)
-            else:
-                candidates = [a for a in catalogue(search['term'], 'Apple Music')
-                              if normalize(search['artist']) in normalize(a['artists'])]
-            added = 0
-            for album in candidates:
-                ident = album_identity(album['id'])
-                if ident in excluded:
-                    continue
-                if any(a['id'] == album['id'] for a in albums):
-                    continue
-                albums.append(dict(album | guide.get(album['id'], {}), reason=search['reason'], basisIds=search['basisIds']))
-                added += 1
-                if search.get('workAliases') and added == 2:
-                    break
+            alternatives = plan_searches(api_key, model, direction, request['genre'], request['goals'], history,
+                                         round_index=round_index + 1, exclude=seen)
+            resolve([s for s in alternatives['searches'] if s['artist'].casefold() not in
+                     {a['artists'].casefold() for a in albums}])
         except MusicError as error:
             errors.append(str(error))
     if not albums and guide:
