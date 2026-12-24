@@ -2,7 +2,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from listening.music import plan_searches, recording_options, work_recordings
+from listening.music import discover_album, plan_searches, recording_options, work_recordings
 
 
 class RecommendationRequestTests(unittest.TestCase):
@@ -52,3 +52,12 @@ class RecommendationRequestTests(unittest.TestCase):
         albums = work_recordings('Mozart K 551', 'Herbert von Karajan', ['Jupiter', 'K 551'], 'Mozart')
         self.assertEqual([a['id'] for a in albums], ['itunes-us-3'])
         self.assertEqual(lookup.call_args.args, ('Mozart Jupiter Herbert von Karajan', 'song'))
+
+    def test_album_discovery_rejects_wrong_title_or_credit_and_tries_second_catalogue(self):
+        def lookup(query, provider):
+            if provider == 'Apple Music':
+                return [{'title': 'Other album', 'artists': 'Expected Artist'},
+                        {'title': 'Expected Album', 'artists': 'Other artist'}]
+            return [{'title': 'Expected Album (Deluxe)', 'artists': 'Expected Artist'}]
+        rows = discover_album('Expected Album', 'Expected Artist', lookup)
+        self.assertEqual([row['title'] for row in rows], ['Expected Album (Deluxe)'])

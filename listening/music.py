@@ -135,10 +135,32 @@ def ai_json(key, model, instructions, content, image=None):
         raise MusicError('AI 응답을 확인하지 못했습니다. 직접 검색하거나 주소를 연결해 주세요.') from None
 
 
+def discover_album(title, artist, lookup):
+    """Resolve a proposed album against actual release titles and credits."""
+    query = f'{title} {artist}'
+    error = None
+    for provider in ('Apple Music', 'MusicBrainz'):
+        try:
+            rows = lookup(query, provider)
+        except MusicError as exc:
+            error = exc
+            continue
+        for album in rows:
+            if contains_name(album['title'], title) and contains_name(album['artists'], artist):
+                return [album]
+    if error:
+        raise error
+    return []
+
+
 def plan_searches(key, model, direction, genre, goals, notes, round_index=0, exclude=None):
     options = recording_options(direction, exclude or [])
     result = ai_json(key, model,
         'Return JSON with summary (Korean), and searches (1-3 objects with term, artist, reason, basisIds). '
+        'For an occasion, mood or genre request without a specific work, propose distinct real albums: '
+        'supply albumTitle (official title without edition suffix), artist (one credited performer in catalogue spelling), '
+        'term (album title), and omit workAliases. Cover the requested genre alternatives when possible. '
+        'Explain a listening choice specific to that album and occasion in Korean. '
         'For a request for recordings of a work, suggest three different interpretations if possible. '
         'Prefer relevant listed recordingOptions when they fit the request. For one of those exact recordings set '
         'option to its 1-based number. Otherwise omit option. For a named work also set workAliases to distinctive '
@@ -163,6 +185,9 @@ def plan_searches(key, model, direction, genre, goals, notes, round_index=0, exc
             continue
         searches.append({'term': search['term'][:160], 'artist': search['artist'][:160], 'reason': str(search.get('reason', ''))[:400],
                          'basisIds': [value for value in search.get('basisIds', []) if value in valid_ids]})
+        title = search.get('albumTitle')
+        if isinstance(title, str) and title.strip():
+            searches[-1]['albumTitle'] = title.strip()[:160]
         aliases = search.get('workAliases')
         if isinstance(aliases, list):
             names = [v.strip()[:80] for v in aliases[:5] if isinstance(v, str) and len(normalize(v)) >= 3 and not normalize(v).isdigit()]
