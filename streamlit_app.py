@@ -13,7 +13,7 @@ from listening.store import Store, Conflict, now
 from listening.notion_store import NotionStore, NotionError
 from listening.experience import score_rows, IMPRESSIONS, DECISIONS, editorial_selection, reaction_active, album_identity
 from listening.music import (MusicError, apple_albums, brainz_albums, manual_album,
-                              plan_searches, photo_clues, normalize, work_recordings, recording_options)
+                              discover_album, plan_searches, photo_clues, normalize, work_recordings, recording_options)
 
 st.set_page_config(page_title='Listening Companion', page_icon='🎧', layout='wide')
 st.markdown('''<style>
@@ -160,6 +160,8 @@ def find_recommendations(store, notes, api_key, model, request, more=False):
             elif search.get('workAliases'):
                 tracks = catalogue_recordings(search['term'], search['artist'], search['workAliases'], search.get('composer', ''))
                 candidates = sorted(tracks, key=lambda a: a['id'] not in guide)
+            elif search.get('albumTitle'):
+                candidates = discover_album(search['albumTitle'], search['artist'], catalogue)
             else:
                 candidates = [a for a in catalogue(search['term'], 'Apple Music')
                               if normalize(search['artist']) in normalize(a['artists'])]
