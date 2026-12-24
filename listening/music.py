@@ -1,5 +1,6 @@
 """Provider-verified catalogue links; AI supplies search clues only."""
 import base64
+import time
 import json
 import re
 import unicodedata
@@ -95,8 +96,15 @@ def work_recordings(term, artist, aliases, composer=''):
 def brainz_albums(query):
     import requests
     try:
-        response = requests.get('https://musicbrainz.org/ws/2/release/', params={'query': query[:160], 'fmt': 'json', 'limit': 8},
-            headers={'User-Agent': 'ListeningCompanion/1.0 (https://github.com/zennie00-creator/listening-companion)'}, timeout=15)
+        for attempt in range(3):
+            response = requests.get('https://musicbrainz.org/ws/2/release/', params={'query': query, 'fmt': 'json', 'limit': 8},
+                headers={'User-Agent': 'ListeningCompanion/1.0 (https://github.com/zennie00-creator/listening-companion)'}, timeout=15)
+            if response.status_code not in (429, 503) or attempt == 2:
+                break
+            delay = response.headers.get('Retry-After', '')
+            if delay and (not delay.isdecimal() or int(delay) > 5):
+                break
+            time.sleep(max(1 + attempt, int(delay or 0)))
         response.raise_for_status()
         rows = response.json().get('releases', [])
     except (requests.RequestException, ValueError):
@@ -141,6 +149,8 @@ def discover_album(title, artist, lookup):
     error = None
     for provider in ('Apple Music', 'MusicBrainz'):
         try:
+            if provider == 'MusicBrainz':
+                query = f'release:{json.dumps(title, ensure_ascii=False)} AND artist:{json.dumps(artist, ensure_ascii=False)}'
             rows = lookup(query, provider)
         except MusicError as exc:
             error = exc
