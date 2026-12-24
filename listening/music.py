@@ -4,6 +4,8 @@ import time
 import json
 import re
 import unicodedata
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit, urlencode
 
@@ -45,11 +47,115 @@ def recording_options(direction, exclude):
             for album in guide['recordings'] if album_identity(album['id']) not in exclude]
 
 
+
+# One interactive discovery shares a search-time budget. Direct catalogue
+# searches retain existing retry behaviour.
+_DISCOVERY = ContextVar('discovery_budget', default=None)
+
+
+@contextmanager
+def discovery_budget(seconds=40):
+    token = _DISCOVERY.set({'deadline': time.monotonic() + seconds, 'brainz_failed': False})
+    try:
+        yield
+    finally:
+        _DISCOVERY.reset(token)
+
+
+def remaining_discovery_time():
+    state = _DISCOVERY.get()
+    return max(0, state['deadline'] - time.monotonic()) if state else float('inf')
+
+
+def discovery_timeout(default, interactive_limit):
+    if _DISCOVERY.get() is None:
+        return default
+    remaining = remaining_discovery_time()
+    if remaining < 1:
+        raise MusicError('추천 검색 시간 한도에 도달했습니다. 확인된 후보만 표시합니다.')
+    return min(interactive_limit, remaining)
+
+
+def broad_discovery(direction, plan):
+    """Impose performer variety on discovery, not explicit artist/work comparisons."""
+    if plan.get('scope') in ('artist_focus', 'work_comparison', 'exact_album'):
+        return False
+    searches = plan.get('searches', [])
+    if any(contains_name(direction, s.get('artist', '')) for s in searches):
+        return False
+    if plan.get('scope') == 'discovery':
+        return True
+    alias_sets = [{normalize(a) for a in s.get('workAliases', [])} for s in searches]
+    if alias_sets and all(alias_sets) and set.intersection(*alias_sets):
+        return False
+    return len({normalize(s.get('albumTitle') or s.get('term', '')) for s in searches}) > 1
+
+
+def performer_key(credit):
+    return '|'.join(sorted(filter(None, (normalize(part) for part in re.split(r'\s*(?:&|;|/|\band\b)\s*', credit or '', flags=re.I)))))
+
+
+def varied_searches(searches, broad):
+    if not broad:
+        return searches
+    selected, repeated, seen = [], [], set()
+    for search in searches:
+        key = normalize(search.get('artist', ''))
+        if key and key not in seen:
+            selected.append(search)
+            seen.add(key)
+        else:
+            repeated.append(search)
+    return selected + repeated
+
+
+def sound_requested(direction, goals):
+    text = normalize(direction + ' ' + ' '.join(str(g) for g in goals))
+    return any(normalize(word) in text for word in ('음향', '음질', '녹음', '타격감', '잔향', '총주', '해상도', '오디오파일', 'audiophile', 'sound quality', 'recording quality'))
+
+
+def listening_cue(reason):
+    """Return a listening action/question, not an unsupported recording verdict."""
+    text = (reason or '').strip()
+    if not text or re.search(r'잘\s*표현|명확하게\s*들리|뛰어난|향상된|탁월|우수|최고|유명|극찬|\b(?:best|excellent|superb)\b', text, re.I):
+        return ''
+    action = re.search(r'비교|들어\s*보|따라가|확인해|귀\s*기울|살펴|주목|\?|\blisten\b|\bcompare\b', text, re.I)
+    moment = re.search(r'악장|피날레|도입|첫머리|클라이맥스|직전|직후|사이|이후|뒤|겹칠|합창|프레이즈|전환|솔로|movement|finale|opening|after|before', text, re.I)
+    return text if action and moment else ''
+
+
+def editorial_reference_hints(direction, genre, goals):
+    """Metadata-only leads for sound requests; review text never enters the model."""
+    if not sound_requested(direction, goals):
+        return []
+    items = json.loads((Path(__file__).resolve().parents[1] / 'data/curated-albums.json').read_text())
+    orchestral = any(normalize(word) in normalize(direction + ' ' + genre) for word in ('관현악', '대편성', 'orchestra', 'orchestral'))
+    if orchestral:
+        items = [item for item in items if '교향곡' in item.get('work', '')]
+    return [{'work': item['work'], 'album': item['album'], 'artists': item['artists']}
+            for item in items[:12]]
+
+
+def recording_evidence(album):
+    """Exact release ID and reviewed work scope; never send review text to AI."""
+    ident = album_identity(album.get('id'))
+    if not ident:
+        return None
+    items = json.loads((Path(__file__).resolve().parents[1] / 'data/curated-albums.json').read_text())
+    for item in items:
+        url = (item.get('catalogue') or {}).get('url', '')
+        if urlsplit(url).hostname != 'music.apple.com':
+            continue
+        if album_identity('itunes-us-' + urlsplit(url).path.rstrip('/').split('/')[-1]) == ident:
+            return {k: item[k] for k in ('work', 'sound', 'sources') if k in item}
+    return None
+
+
 def apple_search(query, entity):
     import requests
     try:
         response = requests.get('https://itunes.apple.com/search',
-            params={'term': query[:160], 'entity': entity, 'limit': 32 if entity == 'song' else 16, 'country': 'us'}, timeout=15)
+            params={'term': query[:160], 'entity': entity, 'limit': 32 if entity == 'song' else 16, 'country': 'us'}, timeout=discovery_timeout(15, 6))
         response.raise_for_status()
         rows = response.json()
         if not isinstance(rows, dict) or not isinstance(rows.get('results'), list):
@@ -88,7 +194,7 @@ def collection_metadata(albums):
     ids = [album_identity(key) for key in albums]
     try:
         response = requests.get('https://itunes.apple.com/lookup',
-                                params={'country': 'us', 'id': ','.join(ids)}, timeout=15)
+                                params={'country': 'us', 'id': ','.join(ids)}, timeout=discovery_timeout(15, 6))
         response.raise_for_status()
         rows = response.json()['results']
     except (requests.RequestException, KeyError, ValueError, TypeError):
@@ -135,11 +241,15 @@ def work_recordings(term, artist, aliases, composer=''):
 
 def brainz_albums(query):
     import requests
+    state = _DISCOVERY.get()
+    if state and state['brainz_failed']:
+        raise MusicError('MusicBrainz에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.')
+    attempts = 1 if state else 3
     try:
-        for attempt in range(3):
+        for attempt in range(attempts):
             response = requests.get('https://musicbrainz.org/ws/2/release/', params={'query': query, 'fmt': 'json', 'limit': 8},
-                headers={'User-Agent': 'ListeningCompanion/1.0 (https://github.com/zennie00-creator/listening-companion)'}, timeout=15)
-            if response.status_code not in (429, 503) or attempt == 2:
+                headers={'User-Agent': 'ListeningCompanion/1.0 (https://github.com/zennie00-creator/listening-companion)'}, timeout=discovery_timeout(15, 5))
+            if response.status_code not in (429, 503) or attempt == attempts - 1:
                 break
             delay = response.headers.get('Retry-After', '')
             if delay and (not delay.isdecimal() or int(delay) > 5):
@@ -148,6 +258,8 @@ def brainz_albums(query):
         response.raise_for_status()
         rows = response.json().get('releases', [])
     except (requests.RequestException, ValueError):
+        if state:
+            state['brainz_failed'] = True
         raise MusicError('MusicBrainz에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.') from None
     result = []
     for row in rows:
@@ -171,7 +283,7 @@ def ai_json(key, model, instructions, content, image=None):
         response = requests.post('https://api.openai.com/v1/responses', headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'},
             json={'model': model, 'store': False,
                   'input': [{'role': 'developer', 'content': instructions}, {'role': 'user', 'content': message}],
-                  'text': {'format': {'type': 'json_object'}}, 'max_output_tokens': 1200}, timeout=40)
+                  'text': {'format': {'type': 'json_object'}}, 'max_output_tokens': 1200}, timeout=discovery_timeout(40, 20))
         if not response.ok:
             raise MusicError(f'AI 서비스 응답 오류 ({response.status_code}). 입력과 기록은 유지됩니다.')
         payload = response.json()
@@ -214,18 +326,25 @@ def discover_album(title, artist, lookup):
 def plan_searches(key, model, direction, genre, goals, notes, round_index=0, exclude=None):
     options = recording_options(direction, exclude or [])
     result = ai_json(key, model,
-        'Return JSON with summary (Korean), and searches (1-3 objects with term, artist, reason, basisIds). '
+        'Return JSON with summary (Korean), scope (discovery, work_comparison, artist_focus or exact_album), '
+        'and searches (1-4 objects with term, artist, reason, basisIds). '
         'If a numbered work is ambiguous or impossible to identify, or constraints need clarification, '
         'return clarification (one Korean question or explanation) with empty searches. Do not guess. '
         'Unusual genre and ensemble combinations can exist. Ask only if unable to verify a suitable choice. '
-        'For requested sound traits, phrase the reason as a specific listening comparison the listener can try. '
+        'For requested sound traits, give a short question or listening instruction identifying a movement, passage or instrument interaction, '
+        'not a restatement of the request or an assertion about the recording. If unsure of a specific cue, omit reason. '
         'Do not assert a venue, engineer, recording quality or critical opinion. '
+        'editorialReferenceHints contains optional catalogue titles and credits with independent editorial material available inside the app. '
+        'Use them as leads only when relevant to the request, not proof of sound quality. Never invent a source. '
         'Use positive preference evidence from notes including sonicNotes; name the musical difference in reason. '
         'For an occasion, mood or genre request without a specific work, propose distinct real albums: '
+        'use scope discovery, aim for three or four distinct principal performers or ensembles, and vary composers and works '
+        'where compatible with the request. Do not fill broad discovery with one conductor, artist or orchestra. '
         'supply albumTitle (official title without edition suffix), artist (one credited performer in catalogue spelling), '
         'term (album title), and omit workAliases. Cover the requested genre alternatives when possible. '
         'Explain a listening choice specific to that album and occasion in Korean. '
-        'For a request for recordings of a work, suggest three different interpretations if possible. '
+        'For a request for recordings of a work, use scope work_comparison and suggest three different interpretations if possible; '
+        'use artist_focus when a performer or conductor is specifically requested. '
         'Prefer relevant listed recordingOptions when they fit the request. For one of those exact recordings set '
         'option to its 1-based number. Otherwise omit option. For a named work also set workAliases to distinctive '
         'nickname and known catalogue-number variants as found in English track listings, never just a composer or number. '
@@ -239,6 +358,7 @@ def plan_searches(key, model, direction, genre, goals, notes, round_index=0, exc
         'opinions from one listener do not apply to other people. Having heard an album does not imply liking it. '
         'Use new artists/searches on later rounds and avoid previously seen candidates. Do not use record IDs in prose.',
         {'direction': direction[:3000], 'genre': genre[:80], 'goals': goals, 'round': round_index, 'previouslySeenCatalogueIds': (exclude or [])[-200:],
+         'editorialReferenceHints': editorial_reference_hints(direction, genre, goals),
          'recordingOptions': [{'option': i, 'album': a['title'], 'artists': a['artists'], 'track': a['matchedTrack']}
                               for i, a in enumerate(options, 1)],
          'notes': [{'id': n['id'], 'kind': n.get('kind'), 'content': n.get('content', '')[:1200], 'albumTitle': n.get('albumTitle'), 'musicalNotes': (n.get('musicalNotes') or '')[:600], 'sonicNotes': (n.get('sonicNotes') or '')[:600]} for n in notes[:40]]})
@@ -249,7 +369,7 @@ def plan_searches(key, model, direction, genre, goals, notes, round_index=0, exc
         return {'summary': clarification.strip()[:600], 'clarification': True, 'searches': []}
     valid_ids = {n['id'] for n in notes}
     searches = []
-    for search in result.get('searches', [])[:3]:
+    for search in result.get('searches', [])[:4]:
         if not isinstance(search, dict) or not isinstance(search.get('term'), str) or not isinstance(search.get('artist'), str) or not search['artist'].strip():
             continue
         searches.append({'term': search['term'][:160], 'artist': search['artist'][:160], 'reason': str(search.get('reason', ''))[:400],
@@ -270,7 +390,10 @@ def plan_searches(key, model, direction, genre, goals, notes, round_index=0, exc
             searches[-1]['recording'] = dict(options[index - 1], provider='Apple Music', country='US', userProvided=False)
     if not searches:
         raise MusicError('AI가 유효한 검색 조건을 만들지 못했습니다. 직접 검색해 주세요.')
-    return {'summary': str(result.get('summary', ''))[:600], 'searches': searches}
+    plan = {'summary': str(result.get('summary', ''))[:600], 'searches': searches}
+    if result.get('scope') in ('discovery', 'work_comparison', 'artist_focus', 'exact_album'):
+        plan['scope'] = result['scope']
+    return plan
 
 
 def photo_clues(key, model, image, hint=''):

@@ -94,3 +94,56 @@ class RecommendationRequestTests(unittest.TestCase):
         rows = collection_metadata({'itunes-us-3':dict(matchedTrack='Second Symphony',matchedArtists='Second Orchestra')})
         self.assertEqual(rows[0]['artists'],'First Orchestra & Second Orchestra')
         self.assertEqual(rows[0]['matchedArtists'],'Second Orchestra')
+
+
+class DiscoveryQualityTests(unittest.TestCase):
+    def test_broad_variety_and_intentional_artist_focus(self):
+        from listening.music import broad_discovery, performer_key, varied_searches
+        searches = [
+            dict(term='Mahler 2', artist='Leonard Bernstein'),
+            dict(term='Mahler 5', artist='Leonard Bernstein'),
+            dict(term='Bruckner 8', artist='Other Conductor'),
+        ]
+        self.assertTrue(broad_discovery('대편성 현악과 타악의 음향을 듣고 싶어요', {'searches': searches}))
+        self.assertFalse(broad_discovery('Karajan 여러 시기 녹음을 비교', {'scope': 'artist_focus', 'searches': searches}))
+        self.assertEqual(varied_searches(searches, True), [searches[0], searches[2], searches[1]])
+        self.assertEqual(performer_key('New York Philharmonic & Leonard Bernstein'),
+                         performer_key('Leonard Bernstein & New York Philharmonic'))
+
+    def test_no_unsupported_sound_verdict_and_exact_evidence_only(self):
+        from listening.music import listening_cue, recording_evidence
+        self.assertEqual(listening_cue('현악기 각 음이 명확하게 들리며 타격감과 잔향이 잘 표현됩니다.'), '')
+        self.assertEqual(listening_cue('타악기와 잔향을 비교하세요.'), '')
+        cue = '1악장 총주 직후 현악 선율이 이어지는 지점을 들어 보세요.'
+        self.assertEqual(listening_cue(cue), cue)
+        self.assertIsNone(recording_evidence({'id': 'itunes-us-1707376711'}))
+        data = recording_evidence({'id': 'itunes-us-1452544181'})
+        self.assertTrue(data['sources'])
+        self.assertIn('말러', data['work'])
+
+    @patch('requests.get')
+    def test_interactive_brainz_failure_is_not_retried_across_candidates(self, get):
+        import requests
+        from listening.music import brainz_albums, discovery_budget, MusicError
+        get.side_effect = requests.Timeout()
+        with discovery_budget():
+            for q in ('wanted1', 'wanted2'):
+                with self.assertRaises(MusicError):
+                    brainz_albums(q)
+        self.assertEqual(get.call_count, 1)
+        self.assertLessEqual(get.call_args.kwargs['timeout'], 5)
+
+    @patch('requests.get')
+    def test_expired_budget_does_not_start_another_catalogue_request(self, get):
+        from listening.music import apple_albums, discovery_budget, MusicError
+        with discovery_budget(seconds=0):
+            with self.assertRaises(MusicError):
+                apple_albums('another search')
+        get.assert_not_called()
+
+    def test_editorial_hints_share_only_catalogue_metadata_not_reviews(self):
+        from listening.music import editorial_reference_hints
+        hints = editorial_reference_hints('대편성 관현악 타격감과 잔향', '클래식', [])
+        self.assertTrue(hints)
+        self.assertTrue(all(set(h)=={'work','album','artists'} and '교향곡' in h['work'] for h in hints))
+        self.assertEqual(editorial_reference_hints('늦은 밤 재즈', '재즈', []), [])
