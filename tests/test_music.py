@@ -25,6 +25,7 @@ class RecommendationRequestTests(unittest.TestCase):
         self.assertEqual(json.loads(user_text)['direction'], direction)
 
     @patch('listening.music.apple_search')
+    @patch('listening.music.collection_metadata', new=lambda rows: list(rows.values()))
     def test_match_tracks_before_grouping_by_recording(self, lookup):
         common = {'kind': 'song', 'artistName': 'Scottish Chamber Orchestra & Sir Charles Mackerras',
                   'collectionName': 'Mozart: Symphonies Nos. 38-41', 'collectionId': 123}
@@ -44,8 +45,9 @@ class RecommendationRequestTests(unittest.TestCase):
         self.assertEqual(recording_options('Bach Goldberg', []), [])
 
     @patch('listening.music.apple_search')
+    @patch('listening.music.collection_metadata', new=lambda rows: list(rows.values()))
     def test_retry_uses_composer_and_nickname_but_verifies_work_number(self, lookup):
-        base = {'kind': 'song', 'artistName': 'Herbert von Karajan', 'collectionName': 'Orchestral works'}
+        base = {'kind': 'song', 'artistName': 'Herbert von Karajan', 'collectionName': 'Mozart: Orchestral works'}
         lookup.side_effect = [[dict(base, collectionId=1, trackName='Requiem, K. 626')],
                               [dict(base, collectionId=2, trackName='Jupiter, the Bringer of Jollity'),
                                dict(base, collectionId=3, trackName='Symphony No. 41, K. 551: IV. Finale')]]
@@ -61,3 +63,34 @@ class RecommendationRequestTests(unittest.TestCase):
             return [{'title': 'Expected Album (Deluxe)', 'artists': 'Expected Artist'}]
         rows = discover_album('Expected Album', 'Expected Artist', lookup)
         self.assertEqual([row['title'] for row in rows], ['Expected Album (Deluxe)'])
+
+    def test_guest_credit_does_not_outrank_the_requested_group(self):
+        lookup = lambda *_: [{'title':'Night', 'artists':'A Singer & Leader'},
+                             {'title':'Night (Live)', 'artists':'Leader Trio'}]
+        self.assertEqual(discover_album('Night', 'Leader', lookup)[0]['artists'], 'Leader Trio')
+
+    @patch('listening.music.apple_search')
+    def test_wrong_composer_is_excluded_even_when_symphony_number_matches(self, lookup):
+        lookup.return_value = [{'kind':'song','trackName':'Symphony No. 2: I. Allegro',
+                                'collectionName':'Brahms: Symphonies','artistName':'Example Orchestra','collectionId':1}]
+        self.assertFalse(work_recordings('Mahler 2','Example Orchestra',['Symphony No. 2'],'Mahler'))
+
+    @patch('requests.get')
+    def test_catalogue_timeout_and_invalid_response_recover_on_retry(self, get):
+        import requests
+        from unittest.mock import Mock
+        from listening.music import apple_albums, MusicError
+        get.side_effect = [requests.Timeout(), Mock(json=lambda:None), Mock(json=lambda:{'results':[]})]
+        for _ in range(2):
+            with self.assertRaises(MusicError):
+                apple_albums('synthetic')
+        self.assertEqual(apple_albums('synthetic'), [])
+
+    @patch('requests.get')
+    def test_album_and_track_credits_are_independently_preserved(self, get):
+        from listening.music import collection_metadata
+        get.return_value.json.return_value = {'results':[dict(collectionId=3,collectionType='Album',
+            collectionName='Two Symphonies',artistName='First Orchestra & Second Orchestra')]}
+        rows = collection_metadata({'itunes-us-3':dict(matchedTrack='Second Symphony',matchedArtists='Second Orchestra')})
+        self.assertEqual(rows[0]['artists'],'First Orchestra & Second Orchestra')
+        self.assertEqual(rows[0]['matchedArtists'],'Second Orchestra')

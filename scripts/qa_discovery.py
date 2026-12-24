@@ -1,0 +1,113 @@
+"""Opt-in Streamlit QA. Temporary database, real metadata, fixed plans unless --live-ai."""
+import argparse
+import json
+import os
+import tempfile
+from contextlib import ExitStack
+from pathlib import Path
+from unittest.mock import patch
+
+from streamlit.testing.v1 import AppTest
+from listening.store import Store
+
+ROOT = Path(__file__).resolve().parents[1]
+CASES = {}
+
+
+def work(composer, term, aliases, artists):
+    return [dict(term=term, composer=composer, artist=a, workAliases=aliases,
+                 reason='해당 악장의 템포와 성부 사이의 균형을 비교해 보세요.') for a in artists]
+
+
+def releases(pairs):
+    return [dict(term=t, albumTitle=t, artist=a, reason=r) for t, a, r in pairs]
+
+
+mahler = work('Mahler', 'Mahler Resurrection', ['Symphony No. 2', 'Resurrection'],
+              ['Leonard Bernstein', 'Claudio Abbado', 'Simon Rattle'])
+moon = work('Beethoven', 'Beethoven Moonlight', ['Op. 27 No. 2', 'Piano Sonata No. 14'],
+            ['Wilhelm Kempff', 'Claudio Arrau', 'Murray Perahia'])
+jazz = releases([('Waltz for Debby', 'Bill Evans', '피아노 프레이즈 사이로 움직이는 베이스를 따라가 보세요.'),
+                 ('Still Live', 'Keith Jarrett', '긴 즉흥 프레이즈에 리듬 섹션이 답하는 순간을 비교해 보세요.'),
+                 ('Gently Disturbed', 'Avishai Cohen', '조금 더 긴장감을 원할 때 반복 리듬의 어긋남을 들어보세요.')])
+orchestral = releases([('The Rite of Spring', 'Minnesota Orchestra', '총주에서 현악의 리듬과 북의 어택을 따로 따라가 보세요.'),
+                       ('Respighi', 'Minnesota Orchestra', '금관이 들어온 뒤에도 현의 움직임이 들리는지 비교해 보세요.')])
+CASES.update({
+    'mahler': ('말러 교향곡 2번 부활의 서로 다른 녹음 3개를 비교해서 듣고 싶어. 지휘와 음향 특성의 차이도 알려줘.', '클래식', mahler),
+    'sound': ('대편성 관현악에서 총주의 현악기가 뭉개지지 않고, 타악기의 양감보다는 타격감과 잔향이 잘 느껴지는 음반을 추천해줘.', '클래식', orchestral),
+    'trio': ('늦은 밤에 피아노 트리오를 듣고 싶어. 약간의 긴장감과 연주자 사이의 상호작용은 좋지만 지나치게 격렬한 음악은 피하고 싶어.', '재즈', jazz),
+    'personal': ('오늘은 몰랐던 관현악 명반을 발견하고 싶어.', '클래식', orchestral),
+    'moon-ko': ('베토벤 월광 소나타의 인상적인 녹음 3장.', '클래식', moon),
+    'moon-en': ('Beethoven Moonlight Sonata, Op. 27 No. 2, three recordings.', '클래식', moon),
+    'ambiguous': ('라흐마니노프 2번 추천해줘.', '클래식', '피아노 협주곡 2번과 교향곡 2번 중 어느 작품을 원하시나요?'),
+    'conflict': ('현악 사중주 음반만, 장르는 재즈', '재즈', '재즈 현악 사중주 편성인지 클래식 레퍼토리인지 알려주세요.'),
+    'missing': ('모차르트 교향곡 99번의 특정 녹음.', '클래식', '표준 교향곡 목록에서 99번을 확인할 수 없습니다. 작품 번호를 확인해 주세요.'),
+    'eve': ('오늘 크리스마스 이브에요. 음악 추천 부탁해요.', '클래식 또는 재즈', releases([
+        ('A Charlie Brown Christmas', 'Vince Guaraldi Trio', '피아노 트리오'), ('Christmas with Chanticleer', 'Chanticleer', '합창')])),
+    'jupiter': ('Mozart Jupiter album recommended by audiophiles', '', work('Mozart','Mozart Jupiter',['K 551','Symphony No. 41'],['Charles Mackerras','René Jacobs','Claudio Abbado'])),
+    'new-work': ('드보르자크 신세계 교향곡 녹음을 비교하고 싶어요.', '클래식', work('Dvořák','Dvorak New World',['Symphony No. 9','Op. 95'],['Rafael Kubelík','Herbert von Karajan'])),
+    'new-genre': ('차분한 보사노바 음반 추천', '보사노바', releases([('Getz/Gilberto','Stan Getz','기타와 테너 색소폰이 선율을 주고받는 지점을 들어보세요.')]))
+})
+
+
+def run(case, live, profile=None, personalized=False):
+    direction, genre, proposal = CASES[case]
+    with tempfile.TemporaryDirectory() as folder, ExitStack() as stack:
+        env = dict(LC_DEPLOYMENT_MODE='local', STORAGE_BACKEND='postgres', DATABASE_URL='sqlite:///'+folder+'/qa.db')
+        if not live:
+            env['OPENAI_API_KEY'] = 'fixture'
+            plan = {'searches': proposal, 'summary':'합성 검색 계획'} if isinstance(proposal,list) else {'clarification':proposal,'searches':[]}
+            def fixed_plan(key, model, instructions, payload):
+                if case == 'personal' and any('실내악' in n.get('sonicNotes','') for n in payload['notes']):
+                    return {'searches':releases([('Appalachian Spring', 'Orpheus Chamber Orchestra',
+                                                   '작은 편성에서 선율을 주고받는 대목을 들어보세요.')]),
+                            'summary':'합성 B 검색 계획'}
+                return plan
+            stack.enter_context(patch('listening.music.ai_json', side_effect=fixed_plan))
+        stack.enter_context(patch.dict(os.environ, env))
+        if profile:
+            Store(env['DATABASE_URL']).save('note',dict(content='합성 취향',sonicNotes=profile))
+        app = AppTest.from_file(str(ROOT/'streamlit_app.py'), default_timeout=180).run()
+        next(w for w in app.text_area if w.label=='오늘 듣고 싶은 음악').set_value(direction)
+        next(w for w in app.text_input if w.label.startswith('듣고 싶은 장르')).set_value(genre)
+        next(w for w in app.checkbox if w.label.startswith('내 감상')).set_value(personalized)
+        next(w for w in app.button if w.label=='나를 위한 음반 발견하기').click().run()
+        result = app.session_state['recommendations'] if 'recommendations' in app.session_state else {}
+        return dict(case=case, profile=profile, personalized=personalized, model='live' if live else 'fixture', errors=[w.value for w in [*app.error,*app.exception,*app.warning]],
+                    info=[w.value for w in app.info], cards=[{k:a.get(k) for k in ('id','title','artists','matchedTrack','matchedArtists','url','artwork','country','reason')} for a in result.get('albums',[])])
+
+
+def failures(result):
+    """Check stable contracts. A live catalogue outage should fail the QA run."""
+    cards = result['cards']
+    problems = list(result['errors'])
+    if result['case'] in ('ambiguous', 'conflict', 'missing'):
+        if cards or not any('보완' in text for text in result['info']) and not any(
+                word in text for text in result['info'] for word in ('확인', '알려주세요', '원하시나요')):
+            problems.append('Expected an explanation without invented releases')
+        return problems
+    if not cards or len({a['id'] for a in cards}) != len(cards):
+        problems.append('Expected distinct verified releases')
+    if result['case'] in ('mahler', 'moon-ko', 'moon-en', 'jupiter'):
+        if len(cards) != 3 or any(not a['matchedTrack'] or not a['artwork'] for a in cards):
+            problems.append('Expected three illustrated releases with track evidence')
+    return problems
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('cases', nargs='*')
+    parser.add_argument('--live-ai',action='store_true')
+    args=parser.parse_args()
+    if args.live_ai and not os.environ.get('OPENAI_API_KEY'):
+        parser.error('Live AI requires an existing test environment credential.')
+    problems = []
+    for name in args.cases or CASES:
+        profiles = [('대편성 총주·잔향·현악 선명도 선호', True), ('실내악적 규모·친밀하고 부드러운 음악 선호', True),
+                    ('대편성 총주·잔향·현악 선명도 선호', False), ('실내악적 규모·친밀하고 부드러운 음악 선호', False)] if name == 'personal' else [(None,False)]
+        for profile, enabled in profiles:
+            result = run(name, args.live_ai, profile, enabled)
+            problems.extend(f'{name}: {reason}' for reason in failures(result))
+            print(json.dumps(result, ensure_ascii=False), flush=True)
+    if problems:
+        raise SystemExit('\n'.join(problems))

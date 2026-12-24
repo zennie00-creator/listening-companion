@@ -26,6 +26,19 @@ def contains_name(text, name):
     return bool(phrase) and f' {phrase} ' in (' ' + ' '.join(catalogue_words(text)) + ' ')
 
 
+def edition_keys(album):
+    """Conservative aliases for a release or a movement with the same credits."""
+    title = album.get('title') or ''
+    title = re.sub(r'\s*[\[(][^()\[\]]*(?:remaster(?:ed)?|edition|deluxe|mix)\b[^()\[\]]*[\])]', '', title, flags=re.I)
+    credit = normalize(album.get('artists') or '')
+    keys = {'album/' + credit + '/' + normalize(title)} if credit and title else set()
+    track = (album.get('matchedTrack') or '').split(':')[0]
+    performers = normalize(album.get('matchedArtists') or album.get('artists') or '')
+    if track and performers:
+        keys.add('work/' + performers + '/' + normalize(track))
+    return keys
+
+
 def recording_options(direction, exclude):
     guides = json.loads((Path(__file__).resolve().parents[1] / 'data/recording-guides.json').read_text())
     return [album for guide in guides if any(normalize(alias) in normalize(direction) for alias in guide['aliases'])
@@ -38,7 +51,10 @@ def apple_search(query, entity):
         response = requests.get('https://itunes.apple.com/search',
             params={'term': query[:160], 'entity': entity, 'limit': 32 if entity == 'song' else 16, 'country': 'us'}, timeout=15)
         response.raise_for_status()
-        return response.json().get('results', [])
+        rows = response.json()
+        if not isinstance(rows, dict) or not isinstance(rows.get('results'), list):
+            raise ValueError('Unknown catalogue response')
+        return rows['results']
     except (requests.RequestException, ValueError):
         raise MusicError('Apple 카탈로그에 연결하지 못했습니다. 주소 직접 연결도 사용할 수 있습니다.') from None
 
@@ -66,6 +82,26 @@ def apple_albums(query):
     return albums
 
 
+def collection_metadata(albums):
+    """Fetch release credits independently of the matched movement's credits."""
+    import requests
+    ids = [album_identity(key) for key in albums]
+    try:
+        response = requests.get('https://itunes.apple.com/lookup',
+                                params={'country': 'us', 'id': ','.join(ids)}, timeout=15)
+        response.raise_for_status()
+        rows = response.json()['results']
+    except (requests.RequestException, KeyError, ValueError, TypeError):
+        raise MusicError('발매본 정보를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.') from None
+    verified = {}
+    for row in rows:
+        if row.get('collectionType') == 'Album':
+            album = apple_collection(row)
+            if album and album['id'] in albums:
+                verified[album['id']] = dict(albums[album['id']], **album)
+    return [verified[key] for key in albums if key in verified]
+
+
 def work_recordings(term, artist, aliases, composer=''):
     query = term if normalize(artist) in normalize(term) else f'{term} {artist}'
     queries = [query]
@@ -87,9 +123,13 @@ def work_recordings(term, artist, aliases, composer=''):
                 continue
             album = apple_collection(row)
             if album:
-                albums.setdefault(album['id'], dict(album, matchedTrack=title))
+                # The search term is not composer evidence. Anthologies often omit it.
+                if composer and not any(contains_name(row.get(field) or '', composer)
+                                        for field in ('collectionName', 'trackName', 'composerName', 'artistName')):
+                    continue
+                albums.setdefault(album['id'], dict(album, matchedTrack=title, matchedArtists=row['artistName']))
         if albums:
-            return list(albums.values())
+            return collection_metadata(albums)
     return []
 
 
@@ -155,9 +195,17 @@ def discover_album(title, artist, lookup):
         except MusicError as exc:
             error = exc
             continue
-        for album in rows:
-            if contains_name(album['title'], title) and contains_name(album['artists'], artist):
-                return [album]
+        matches = [row for row in rows if contains_name(row['title'], title)
+                   and contains_name(row['artists'], artist)]
+        if matches:
+            # Prefer the requested principal credit to a guest on another artist's
+            # same-titled release. Edition suffixes do not change that preference.
+            credit = catalogue_words(artist)
+            return [min(matches, key=lambda row: (
+                catalogue_words(row['artists']) != credit,
+                catalogue_words(row['artists'])[:len(credit)] != credit,
+                not contains_name(row['title'].split('(')[0], title),
+            ))]
     if error:
         raise error
     return []
@@ -167,6 +215,12 @@ def plan_searches(key, model, direction, genre, goals, notes, round_index=0, exc
     options = recording_options(direction, exclude or [])
     result = ai_json(key, model,
         'Return JSON with summary (Korean), and searches (1-3 objects with term, artist, reason, basisIds). '
+        'If a numbered work is ambiguous or impossible to identify, or constraints need clarification, '
+        'return clarification (one Korean question or explanation) with empty searches. Do not guess. '
+        'Unusual genre and ensemble combinations can exist. Ask only if unable to verify a suitable choice. '
+        'For requested sound traits, phrase the reason as a specific listening comparison the listener can try. '
+        'Do not assert a venue, engineer, recording quality or critical opinion. '
+        'Use positive preference evidence from notes including sonicNotes; name the musical difference in reason. '
         'For an occasion, mood or genre request without a specific work, propose distinct real albums: '
         'supply albumTitle (official title without edition suffix), artist (one credited performer in catalogue spelling), '
         'term (album title), and omit workAliases. Cover the requested genre alternatives when possible. '
@@ -187,14 +241,19 @@ def plan_searches(key, model, direction, genre, goals, notes, round_index=0, exc
         {'direction': direction[:3000], 'genre': genre[:80], 'goals': goals, 'round': round_index, 'previouslySeenCatalogueIds': (exclude or [])[-200:],
          'recordingOptions': [{'option': i, 'album': a['title'], 'artists': a['artists'], 'track': a['matchedTrack']}
                               for i, a in enumerate(options, 1)],
-         'notes': [{'id': n['id'], 'kind': n.get('kind'), 'content': n.get('content', '')[:1200], 'albumTitle': n.get('albumTitle'), 'musicalNotes': (n.get('musicalNotes') or '')[:600]} for n in notes[:40]]})
+         'notes': [{'id': n['id'], 'kind': n.get('kind'), 'content': n.get('content', '')[:1200], 'albumTitle': n.get('albumTitle'), 'musicalNotes': (n.get('musicalNotes') or '')[:600], 'sonicNotes': (n.get('sonicNotes') or '')[:600]} for n in notes[:40]]})
+    if not isinstance(result, dict) or not isinstance(result.get('searches'), list):
+        raise MusicError('AI 검색 조건을 읽지 못했습니다. 같은 입력으로 다시 시도해 주세요.')
+    clarification = result.get('clarification')
+    if isinstance(clarification, str) and clarification.strip():
+        return {'summary': clarification.strip()[:600], 'clarification': True, 'searches': []}
     valid_ids = {n['id'] for n in notes}
     searches = []
     for search in result.get('searches', [])[:3]:
         if not isinstance(search, dict) or not isinstance(search.get('term'), str) or not isinstance(search.get('artist'), str) or not search['artist'].strip():
             continue
         searches.append({'term': search['term'][:160], 'artist': search['artist'][:160], 'reason': str(search.get('reason', ''))[:400],
-                         'basisIds': [value for value in search.get('basisIds', []) if value in valid_ids]})
+                         'basisIds': list(dict.fromkeys(v for v in (search.get('basisIds') or []) if isinstance(v, str) and v in valid_ids)) if isinstance(search.get('basisIds'), list) else []})
         title = search.get('albumTitle')
         if isinstance(title, str) and title.strip():
             searches[-1]['albumTitle'] = title.strip()[:160]
