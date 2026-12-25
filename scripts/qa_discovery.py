@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import tempfile
+import time
 from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
@@ -51,6 +52,14 @@ CASES.update({
 })
 
 
+# Reproduce display-title formatting independently of model availability.
+CASES['sound-display-title'] = (*CASES['sound'][:2], [
+    dict(term=t, albumTitle=f'{t} — {a}', artist=a, reason='총주 뒤 타악기의 감쇠를 비교해 보세요.')
+    for t, a in [('The Rite of Spring', 'Minnesota Orchestra'), ('The Planets', 'Adrian Boult'),
+                 ('Pictures at an Exhibition', 'Chicago Symphony Orchestra')]
+])
+
+
 def run(case, live, profile=None, personalized=False):
     direction, genre, proposal = CASES[case]
     if proposal is None and not live:
@@ -74,10 +83,13 @@ def run(case, live, profile=None, personalized=False):
         next(w for w in app.text_area if w.label=='오늘 듣고 싶은 음악').set_value(direction)
         next(w for w in app.text_input if w.label.startswith('듣고 싶은 장르')).set_value(genre)
         next(w for w in app.checkbox if w.label.startswith('내 감상')).set_value(personalized)
+        next(w for w in app.checkbox if w.label=='이번 요청을 감상 방향으로 저장').uncheck()
+        started = time.monotonic()
         next(w for w in app.button if w.label=='나를 위한 음반 발견하기').click().run()
         result = app.session_state['recommendations'] if 'recommendations' in app.session_state else {}
-        return dict(case=case, profile=profile, personalized=personalized, model='live' if live else 'fixture', errors=[w.value for w in [*app.error,*app.exception,*app.warning]],
-                    info=[result['plan']['summary']] if result else [], cards=[{k:a.get(k) for k in ('id','title','artists','matchedTrack','matchedArtists','url','artwork','country','reason','basisIds','sourceNote','sources','releaseDate')} for a in result.get('albums',[])])
+        return dict(case=case, elapsed=round(time.monotonic()-started, 2),
+                    trace=app.session_state['discovery_trace'] if 'discovery_trace' in app.session_state else [], profile=profile, personalized=personalized, model='live' if live else 'fixture', errors=[w.value for w in [*app.error,*app.exception,*app.warning]],
+                    info=[result['plan']['summary']] if result else [], cards=[{k:a.get(k) for k in ('id','title','artists','matchedTrack','matchedArtists','url','artwork','country','reason','basisIds','sourceNote','sources','releaseDate','catalogueOrigin','referenceOnly','recordingEvidence')} for a in result.get('albums',[])])
 
 
 def failures(result):
@@ -91,6 +103,12 @@ def failures(result):
         return problems
     if not cards or len({a['id'] for a in cards}) != len(cards):
         problems.append('Expected distinct verified releases')
+    if result['case'] in ('sound', 'sound-display-title', 'trio'):
+        live_ids = {a['id'] for a in cards if a.get('catalogueOrigin') == 'live'}
+        if len(live_ids) < 3:
+            problems.append(f'Only {len(live_ids)} distinct catalogue results from this request; target 3')
+        if result['elapsed'] > 30:
+            problems.append('Discovery took more than 30 seconds')
     if result['case'] == 'karajan-nine':
         if len(cards) < 2 or any(not a.get('matchedTrack') for a in cards):
             problems.append('Need two or more track-verified candidates for session comparison')
