@@ -19,9 +19,13 @@ class UITests(unittest.TestCase):
         self.url = 'sqlite:///' + str(Path(self.folder.name) / 'ui.sqlite3')
         self.env = patch.dict(os.environ, {'LC_DEPLOYMENT_MODE': 'local', 'DATABASE_URL': self.url, 'OPENAI_API_KEY': '', 'STORAGE_BACKEND': 'postgres'})
         self.env.start()
+        # A named work is also looked up in the live catalogue; these tests never leave the machine.
+        self.songs = patch('listening.music.apple_search', return_value=[])
+        self.songs.start()
         self.path = str(Path(__file__).resolve().parents[1] / 'streamlit_app.py')
 
     def tearDown(self):
+        self.songs.stop()
         self.env.stop()
         self.folder.cleanup()
 

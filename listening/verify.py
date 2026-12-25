@@ -11,14 +11,14 @@ _COMPOSERS = {
     'Bach': (r'bach', '바흐'), 'Bartók': (r'bart[oó]k', '바르톡|버르토크'), 'Beethoven': (r'beethoven', '베토벤'),
     'Berlioz': (r'berlioz', '베를리오즈'), 'Brahms': (r'brahms', '브람스'), 'Britten': (r'britten', '브리튼'),
     'Bruch': (r'bruch', '브루흐'), 'Bruckner': (r'bruckner', '브루크너'), 'Chopin': (r'chopin', '쇼팽'),
-    'Debussy': (r'debussy', '드뷔시'), 'Dvořák': (r'dvo[rř][aá]k', '드보르[자작][크]?'), 'Elgar': (r'elgar', '엘가'),
+    'Debussy': (r'debussy', '드뷔시'), 'Dvořák': (r'dvorak', '드보르[자작][크]?'), 'Elgar': (r'elgar', '엘가'),
     'Franck': (r'franck', '프랑크'), 'Grieg': (r'grieg', '그리그'), 'Handel': (r'h(?:a|ä|ae)ndel', '헨델'), 'Haydn': (r'haydn', '하이든'),
-    'Liszt': (r'liszt', '프란츠 리스트'), 'Mahler': (r'mahler', '말러'), 'Mendelssohn': (r'mendelssohn', '멘델스존'),
+    'Liszt': (r'liszt', r'프란츠 리스트|리스트(?=의?\s*(?:\d+\s*번\s*)?피아노)'), 'Mahler': (r'mahler', '말러'), 'Mendelssohn': (r'mendelssohn', '멘델스존'),
     'Mozart': (r'mozart', '모차르트'), 'Nielsen': (r'nielsen', '닐센'), 'Paganini': (r'paganini', '파가니니'),
     'Prokofiev': (r'prokofi?j?e(?:v|w|ff)', '프로코피예프|프로코피에프'),
     'Rachmaninoff': (r'ra[ck]h?maninn?o(?:ff|v|w)', '라흐마니노[프브]'), 'Ravel': (r'ravel', '모리스 라벨'),
     'Saint-Saëns': (r'saint[- ]sa[eë]ns', '생상스'), 'Schubert': (r'schubert', '슈베르트'), 'Schumann': (r'schumann', '슈만'),
-    'Scriabin': (r's[ck]rj?iabin|skrjabin', '스크[랴리]빈'), 'Shostakovich': (r's?ch?ostako(?:v|w)i(?:ch|tch|tsch)', '쇼스타코비치'),
+    'Scriabin': (r's[ck]rj?iabin|skrjabin', '스크[랴리]빈'), 'Shostakovich': (r's?c?h?ostako(?:v|w)i(?:ch|tch|tsch)', '쇼스타코비치'),
     'Sibelius': (r'sibelius', '시벨리우스'), 'Strauss': (r'strauss', '슈트라우스'), 'Stravinsky': (r'stra[vw]insky', '스트라빈스키'),
     'Tchaikovsky': (r't?s?ch?aiko[vw]sky', '차이코[프브]스키|차이콥스키'), 'Vivaldi': (r'vivaldi', '비발디'),
 }
@@ -30,7 +30,7 @@ _FORMS = {  # Most specific first: 'Piano Concerto' also contains 'Concerto'.
     'Violin Sonata': (r'violin sonatas?', r'바이올린\s*소나타'), 'Cello Sonata': (r'cello sonatas?', r'첼로\s*소나타'),
     'String Quartet': (r'(?:string quartets?|streichquartette?)', r'현악\s*(?:사중주|4중주)'),
     'Piano Trio': (r'(?:piano trios?|klaviertrios?)', r'피아노\s*(?:삼중주|3중주)'),
-    'Cello Suite': (r'(?:cello suites?|suites? for (?:solo cello|(?:unaccompanied )?cello(?: solo)?))', r'첼로\s*모음곡'),
+    'Cello Suite': (r'(?:cello suites?|suites? for (?:solo cello|(?:unaccompanied )?cello(?: solo)?))', r'(?:무반주\s*)?첼로\s*모음곡'),
     'Symphony': (r'(?:symphon(?:y|ies|ie|ien)|sinfoni(?:e|en|a|as))', r'(?:교향곡|심포니)'),
 }
 _KOREAN_NUMBER = r'\s*((?:제\s*)?\d+\s*번(?:\s*(?:과|와|하고|및|,|·)\s*(?:제\s*)?\d+\s*번)*)'
@@ -58,18 +58,31 @@ _OPUS = {
     ('Mendelssohn', 'Piano Concerto'): {1: (25,), 2: (40,)}, ('Chopin', 'Piano Concerto'): {1: (11,), 2: (21,)},
     ('Chopin', 'Piano Sonata'): {1: (4,), 2: (35,), 3: (58,)},
     ('Saint-Saëns', 'Piano Concerto'): {1: (17,), 2: (22,), 3: (29,), 4: (44,), 5: (103,)},
+    ('Brahms', 'Violin Sonata'): {1: (78,), 2: (100,), 3: (108,)}, ('Schumann', 'Violin Sonata'): {1: (105,), 2: (121,)},
+    ('Prokofiev', 'Violin Sonata'): {1: (80,), 2: (94,)}, ('Brahms', 'Cello Sonata'): {1: (38,), 2: (99,)},
+    ('Saint-Saëns', 'Cello Concerto'): {1: (33,), 2: (119,)}, ('Bruch', 'Violin Concerto'): {1: (26,), 2: (44,), 3: (58,)},
+    ('Mendelssohn', 'Piano Trio'): {1: (49,), 2: (66,)}, ('Brahms', 'Piano Trio'): {1: (8,), 2: (87,), 3: (101,)},
+    ('Shostakovich', 'Symphony'): {1: (10,), 5: (47,), 6: (54,), 7: (60,), 8: (65,), 9: (70,), 10: (93,)},
+    ('Shostakovich', 'String Quartet'): {8: (110,)}, ('Sibelius', 'Symphony'): {1: (39,), 2: (43,), 3: (52,), 4: (63,), 5: (82,), 7: (105,)},
     ('Dvořák', 'Symphony'): {7: (70,), 8: (88,), 9: (95,)},
 }
 
 
+def _plain(text):
+    """Latin letters without accents, so 'Rachmaniñov' and 'Dvorák' are read too. Korean stays joined."""
+    text = unicodedata.normalize('NFC', text or '')
+    return ''.join(unicodedata.normalize('NFD', char)[0] if '\u00c0' <= char <= '\u024f' else char for char in text)
+
+
 def _clean(text):
     """Accents joined, 'on a Theme of Paganini' removed: a theme's author is not the composer."""
-    text = unicodedata.normalize('NFC', text or '')
+    text = _plain(text)
     return re.sub(r'\b(?:themes? (?:of|by|from)|hommage à|homage to|after)\s+(?:[a-z.]+\s+){0,2}?[^\W\d_]+', ' ', text, flags=re.I)
 
 
 def _mentions(text):
     """[(start, end, composer)] in order of appearance."""
+    text = _plain(text)
     found = [(m.start(), m.end(), name) for name, (latin, korean) in _COMPOSERS.items()
              for m in re.finditer(rf'(?<![^\W\d_])(?:{latin})(?![^\W\d_])|(?<![가-힣])(?:{korean})', text, re.I)]
     return sorted(found)
@@ -94,12 +107,106 @@ def _numbers(text):
                     found.update((form, n) for n in range(ends[0], ends[1] + 1))
                 else:
                     found.update((form, n) for n in ends)
+    # Korean also puts the number first: '2번 피아노 협주곡'. Numbers read above are taken.
+    rest = ''.join(' ' if any(start <= i < end for start, end in taken) else char for i, char in enumerate(text))
+    for form, (_, korean) in _FORMS.items():
+        for match in re.finditer(rf'(?<!\d)(\d+)\s*번\s*{korean}', rest):
+            found.add((form, int(match[1])))
     return found
+
+
+_KOREAN_FORMS = '|'.join(korean for _, korean in _FORMS.values())
+_LATIN_FORMS = '|'.join(latin for latin, _ in _FORMS.values())
+_SHORT = ((r'라\s*피협', '라흐마니노프 피아노 협주곡'), (r'(?<![가-힣])라흐(?!마)', '라흐마니노프'), (r'차이콥(?!스키)', '차이콥스키'),
+          (r'쇼스타(?!코)', '쇼스타코비치'), (r'피협', '피아노 협주곡'), (r'바협', '바이올린 협주곡'), (r'첼협', '첼로 협주곡'))
+_ORDINALS = (('첫', 'first', '1st'), ('두', 'second', '2nd'), ('세', 'third', '3rd'), ('네', 'fourth', '4th'), ('다섯', 'fifth', '5th'),
+             ('여섯', 'sixth', '6th'), ('일곱', 'seventh', '7th'), ('여덟', 'eighth', '8th'), ('아홉', 'ninth', '9th'))
+# Composers whose numbered concertos are for one instrument, and those numbered in symphonies only.
+_ONE_CONCERTO = dict.fromkeys(('Rachmaninoff', 'Tchaikovsky', 'Chopin', 'Liszt', 'Beethoven', 'Brahms'), '피아노 협주곡')
+_SYMPHONISTS = ('Mahler', 'Bruckner')
+
+
+def spelled_out(direction):
+    """The request with every way to name a numbered work turned into '피아노 협주곡 1번'."""
+    text = unicodedata.normalize('NFC', direction or '')
+    for short, full in _SHORT:
+        text = re.sub(short, full, text)
+    for number, (korean, *latin) in enumerate(_ORDINALS, 1):
+        text = re.sub(rf'{korean}\s*번째\s*(?={_KOREAN_FORMS})', f'{number}번 ', text)
+        text = re.sub(rf"\b(?:{'|'.join(latin)})\s+({_LATIN_FORMS})\b", rf'\1 No. {number}', text, flags=re.I)
+    composers = {name for *_, name in _mentions(text)}
+    composer = next(iter(composers)) if len(composers) == 1 else ''
+    if composer in _ONE_CONCERTO:
+        # '협주곡 1번' and 'Concerto No. 1 for piano' leave the instrument out or put it last.
+        text = re.sub(r'(?<!피아노)(?<!피아노 )(?<!바이올린)(?<!바이올린 )(?<!첼로)(?<!첼로 )협주곡', _ONE_CONCERTO[composer], text)
+        text = re.sub(r'(?<!piano )(?<!violin )(?<!cello )\bconcerto\s+(?=(?:no\.?\s*|#\s*)?\d)', 'Piano Concerto ', text, flags=re.I)
+    # '제 1 피아노 협주곡', '피아노 협주곡 no. 1', '피아노 협주곡 1'. A count, a year or a movement is no number of a work.
+    text = re.sub(rf'제\s*(\d+)\s*(?={_KOREAN_FORMS})', r'\1번 ', text)
+    text = re.sub(rf'({_KOREAN_FORMS})\s*(?:no\.?|nr\.?|#|제)?\s*(\d{{1,3}})(?![\d.%년월일장개곡분대종]|\s*(?:번|악장|가지|장|개))', r'\1 \2번', text, flags=re.I)
+    for match in reversed(list(re.finditer(rf'(?<!\d)(\d+)\s*번\s*({_KOREAN_FORMS})', text))):
+        # '1번 피아노 협주곡', unless that number belongs to the form before it or another one follows.
+        if not re.search(rf'(?:{_KOREAN_FORMS})\s*(?:제\s*)?$', text[:match.start()]) and not re.match(r'\s*(?:제\s*)?\d+\s*번', text[match.end():]):
+            text = text[:match.start()] + f'{match[2]} {match[1]}번' + text[match.end():]
+    if composer in _SYMPHONISTS and not re.search(rf'{_KOREAN_FORMS}|{_LATIN_FORMS}', text, re.I):
+        text = re.sub(r'(?<!\d)(\d{1,2})\s*번(?!\s*(?:째|들|반복|정도|연속))', r'교향곡 \1번', text)
+    return text
+
+
+# Surnames as catalogues print them, and the Korean forms that requests use. Not complete: a
+# performer missing here is left to the AI, and the album is shown without this check.
+_PERFORMERS = {
+    'abbado': '아바도', 'argerich': '아르헤리치', 'ashkenazy': '아쉬케나지|아슈케나지', 'barenboim': '바렌보임', 'bernstein': '번스타인', 'bohm': '뵘',
+    'boulez': '불레즈', 'brendel': '브렌델', 'bychkov': '비치코프', 'celibidache': '첼리비다케', 'cho': '조성진', 'davis': '데이비스', 'dudamel': '두다멜',
+    'evans': '에반스', 'fischer': '피셔', 'furtwangler': '푸르트벵글러', 'gilels': '길렐스', 'gould': '굴드', 'haitink': '하이팅크', 'heifetz': '하이페츠',
+    'horowitz': '호로비츠', 'jansons': '얀손스|잔송스', 'jarrett': '자렛', 'kaplan': '카플란', 'karajan': '카라얀', 'kempff': '켐프', 'kleiber': '클라이버',
+    'klemperer': '클렘페러', 'lang': '랑랑', 'lim': '임윤찬', 'mravinsky': '므라빈스키', 'oistrakh': '오이스트라흐', 'olafsson': '올라프손', 'perahia': '페라이어',
+    'perlman': '펄만', 'pollini': '폴리니', 'rana': '라나', 'rattle': '래틀', 'richter': '리히터', 'rostropovich': '로스트로포비치',
+    'seguin': r'네제\s*-?\s*세[겡갱]', 'solti': '솔티', 'toscanini': '토스카니니', 'vanska': '벤스케', 'walter': '발터', 'wang': r'유자\s*왕',
+    'zimerman': '짐머만|지메르만',
+}
+_AFTER = (r'\s*(?:이나|의?|을|를|은|는|이|가|와|과)?\s*(?:(?:피아노|바이올린|첼로|현악|제?\s*\d+\s*번?)\s*){0,3}(?:연주|녹음|음반|작품|곡|협주곡|교향곡|소나타|사중주)?\s*(?:제?\s*\d+\s*번)?(?:은|는|을|를)?\s*'
+          r'(?:말고|제외|빼고|외에|이외|대신|아닌|처럼|같은|비슷|좋아|즐겨|다음|except)')
+_BEFORE = r'\b(?:except|besides|unlike|like|not|(?:other|rather) than|instead of|similar to)\s+(?:\w+\s+){0,2}$'
+
+
+def _set_aside(text, start, end):
+    """The name at this place is excluded, compared or only mentioned: '카라얀 말고', 'like Bernstein'."""
+    return bool(re.match(_AFTER, text[end:], re.I) or re.search(_BEFORE, text[:start], re.I))
+
+
+def asked_performers(direction):
+    """Surnames of the performers whose recording of a work is requested."""
+    text, found = _plain(direction), set()
+    for latin, korean in _PERFORMERS.items():
+        for match in re.finditer(rf'\b{latin}\b|(?<![가-힣])(?:{korean})(?=[^가-힣]|$|의|가|는|은|이|을|를|와|과|도|하고|랑|처럼)', text, re.I):
+            if not _set_aside(text, *match.span()):
+                found.add(latin)
+    return found
+
+
+def credited(album, surnames):
+    """One of these performers is in the album's credits."""
+    credits = _plain(f"{album.get('artists') or ''} {album.get('matchedArtists') or ''}")
+    return any(re.search(rf'\b{name}\b', credits, re.I) for name in surnames)
+
+
+def another_composer(album, direction):
+    """The request names composers and a numbered work that was not settled, and the album names only others.
+    This holds for wordings that asked_work() does not read, so a wrong composer is never let through."""
+    text = _plain(spelled_out(direction))
+    marks = _mentions(text)
+    if any(_set_aside(text, start, end) for start, end, _ in marks):
+        return False
+    wanted = {name for *_, name in marks}
+    if not wanted or not re.search(rf'\d|{_KOREAN_FORMS}|{_LATIN_FORMS}|협주곡|소나타|concerto|sonata', text, re.I):
+        return False
+    track, title = composers_named(album.get('matchedTrack')), composers_named(album.get('title'))
+    return bool(track and not track & wanted or title and not title & wanted)
 
 
 def asked_work(direction):
     """(composer, form, number) when the request names exactly one numbered work, else None."""
-    text = unicodedata.normalize('NFC', direction or '')
+    text = spelled_out(direction)
     composers = {name for *_, name in _mentions(text)}
     works = {(form, number) for form, number in _numbers(text)}
     for (composer, form, number), nickname in _NICKNAMES.items():
@@ -108,6 +215,17 @@ def asked_work(direction):
             if composers or works or re.search(rf'{_FORMS[form][0]}|{_FORMS[form][1]}', text, re.I):
                 return composer, form, number
     return (*composers, *works.pop()) if len(composers) == len(works) == 1 else None
+
+
+def without_work(direction, work):
+    """The request with the words that name this work removed."""
+    direction = spelled_out(direction)
+    form, number = _FORMS[work[1]], work[2]
+    patterns = ['|'.join(_COMPOSERS[work[0]]), _NICKNAMES.get(work), '|'.join(form),
+                rf'(?:제\s*)?{number}\s*번|(?:no\.?\s*|#\s*)?(?<!\d){number}(?!\d)']
+    for pattern in filter(None, patterns):
+        direction = re.sub(pattern, ' ', direction, flags=re.I)
+    return direction
 
 
 def title_of(work):

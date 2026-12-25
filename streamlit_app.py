@@ -17,7 +17,7 @@ from listening.music import (MusicError, apple_albums, brainz_albums, manual_alb
                               discovery_budget, discovery_event, remaining_discovery_time, broad_discovery, varied_searches,
                               performer_key, sound_requested, listening_cue, recording_evidence, broad_editorial_fallback,
                               rejects_itself, same_performers, same_coupling, ALREADY_SEARCHED)
-from listening.verify import asked_work, check_work, title_of
+from listening.verify import another_composer, asked_performers, asked_work, check_work, credited, title_of
 from listening.requested import ambiguous_work, claims_session, only_names_work, named_work, recorded_year, requested_years, shares_disc, supported_reason, undated_lead, without_count
 
 st.set_page_config(page_title='Listening Companion', page_icon='🎧', layout='wide')
@@ -232,13 +232,14 @@ def _find_recommendations(store, notes, api_key, model, request, more):
         excluded.update(heard | skipped)
     guide = {a['id']: a for a in recording_options(request['direction'], excluded)
              if not edition_keys(a) & excluded_keys}
-    work = None if guide else named_work(request['direction'])
+    asked = asked_work(request['direction'])
+    work = title_of(asked) if asked else None if guide else named_work(request['direction'])
     one_performer = len(plan['searches']) > 1 and len({normalize(s['artist']) for s in plan['searches']}) == 1
     # The planner sometimes labels a request that names only the work as an album or performer search.
-    open_choice = bool(work and only_names_work(request['direction'])) or plan.get('scope') not in ('exact_album', 'artist_focus') and not one_performer
+    wanted = asked_performers(request['direction']) if work else set()
+    open_choice = not wanted and (bool(work and only_names_work(request['direction'])) or plan.get('scope') not in ('exact_album', 'artist_focus') and not one_performer)
     broad = not guide and broad_discovery(request['direction'], plan)
     audio = sound_requested(request['direction'], request['goals'])
-    asked = asked_work(request['direction'])
     artist_keys, credit_keys, named_rows = set(), set(), None
     wanted_years = requested_years(request['direction'])
     dated_request = bool(wanted_years) or claims_session(request['direction'])
@@ -293,7 +294,7 @@ def _find_recommendations(store, notes, api_key, model, request, more):
                 for album in candidates:
                     ident = album_identity(album['id'])
                     holds = check_work(album, asked) if asked else 'match'
-                    if holds == 'other' or ('named' in search and holds != 'match'):
+                    if holds != 'match' or wanted and not credited(album, wanted) or not asked and another_composer(album, request['direction']):
                         discovery_event('another work', id=ident, holds=holds)
                         continue
                     if ident in excluded or normalize(album.get('matchedArtists') or album['artists']) in excluded_credits:

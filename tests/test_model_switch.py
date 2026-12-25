@@ -189,11 +189,23 @@ class ScreenTests(unittest.TestCase):
         plan = dict(summary='', scope='work_comparison', searches=[lead('Van Cliburn'), lead('Krystian Zimerman'), lead('Lang Lang')])
         for model in (OLD, NEW):
             self.discover(model, '라흐마니노프 피아노 협주곡 1번', plan, dict(searches=[], clarification='x'))
-            self.assertEqual(['Krystian Zimerman & Boston Symphony', 'Lang Lang & Mariinsky Orchestra'],
-                             [a['matchedArtists'] for a in self.result['albums']])
+            # The third album may hold either composer's No. 1. A confirmed recording takes its place.
+            self.assertEqual(['Krystian Zimerman & Boston Symphony'], [a['matchedArtists'] for a in self.result['albums']])
             self.assertEqual(1, self.headings.count('Rachmaninoff: Piano Concerto No. 1'))
-            self.assertIn('Rachmaninoff & Tchaikovsky: Piano Concertos', self.headings)
-            self.assertEqual(1, sum('요청하신 곡인지 미확인' in text for text in self.captions))
+
+    def test_the_two_wrong_albums_of_the_live_check(self):
+        apple = [dict(id='itunes-us-1', title='Tchaikovsky: Piano Concerto No. 1', provider='Apple Music',
+                      artists='Vladimir Ashkenazy, London Symphony Orchestra & Lorin Maazel'),
+                 dict(id='itunes-us-2', provider='Apple Music', artists='Sviatoslav Richter',
+                      title='Rachmaninov: Piano Concerto No. 2 in C Minor, Op. 18 - Tchaikovsky: Piano Concerto No. 1 in B-Flat Minor, Op. 23')]
+        self.songs = [dict(self.song(9, 'Krystian Zimerman & Boston Symphony', 'Rachmaninov: Piano Concertos Nos. 1 & 2'),
+                           trackName='Piano Concerto No. 1 in F-Sharp Minor, Op. 1: I. Vivace')]
+        plan = dict(summary='', scope='work_comparison', searches=[
+            dict(term='Piano Concerto No. 1', artist=artist, reason='', basisIds=[]) for artist in ('Vladimir Ashkenazy', 'Sviatoslav Richter')])
+        self.rows = {a['title']: a['artists'] for a in apple}
+        for text in ('라흐마니노프 1번 피아노 협주곡', '라흐마니노프 피아노 협주곡 1번', '라피협 1번', '라흐마니노프 협주곡 1번'):
+            self.discover(OLD, text, plan, dict(searches=[], clarification='x'))
+            self.assertEqual(['Krystian Zimerman & Boston Symphony'], [a['matchedArtists'] for a in self.result['albums']], text)
 
     def test_a_work_outside_the_shared_numbers_is_checked_too(self):
         self.songs = [dict(self.song(1, 'Leonard Bernstein & New York Philharmonic', 'Mahler: Symphony No. 2 & Brahms: Symphony No. 2'),
