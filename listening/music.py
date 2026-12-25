@@ -591,11 +591,23 @@ def open_work_tracks(term, artist, aliases, composer):
 PSEUDONYMS = re.compile(r'Alberto Lizzio|Alfred Scholz|Henry Adolph', re.I)
 
 
+def _all_songs(query):
+    """One request answers the whole question here, so a random refusal is asked again, up to three times in all."""
+    for _ in range(2):
+        try:
+            return apple_search(query, 'song', 200)
+        except CatalogueRefused:
+            if remaining_discovery_time() < 6:
+                raise
+            time.sleep(.7)
+    return apple_search(query, 'song', 200)
+
+
 def catalogue_recordings(composer, title):
     """Track-verified recordings of one named work, one for each set of performers."""
     form, number = title.rsplit(' No. ', 1)
     albums, credits, work = {}, set(), (composer, form, int(number))
-    for row in apple_search(f'{composer} {title}', 'song', 200):
+    for row in _all_songs(f'{composer} {title}'):
         if len(albums) == 2 * WIDE:
             break
         track, credit = row.get('trackName') or '', performer_key(row.get('artistName') or '')
@@ -624,7 +636,7 @@ def titled_recordings(composer, aliases):
     """catalogue_recordings for a work without a number, such as La mer: one release for each set of performers."""
     albums, credits = {}, set()
     alone = re.search(r'sonat|suite|variation|[eé]tude|prelude|nocturne|partita|ballade|well-tempered|lied|song', ' '.join(aliases), re.I)
-    for row in apple_search(f'{composer} {aliases[0]}', 'song', 200):
+    for row in _all_songs(f'{composer} {aliases[0]}'):
         credit, names = performer_key(row.get('artistName') or ''), f"{row.get('trackName')} {row.get('collectionName')}"
         alias = names_track(row, composer, aliases)
         if (not alias or not credit or credit in credits or not names_composer(row.get('collectionName') or '', composer)

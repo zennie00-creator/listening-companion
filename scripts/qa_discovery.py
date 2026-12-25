@@ -100,6 +100,20 @@ CASES['karajan-1962'] = ('카라얀이 1962년에 녹음한 베토벤 교향곡 
 CASES['rach-one'] = ('라흐마니노프 1번 피아노 협주곡', '클래식', None)
 CASES['jupiter-sound'] = ('모차르트 주피터 교향곡, 오디오파일이 추천하는 녹음 좋은 음반', '클래식', None)
 
+# Requests that no earlier paid run used, for the check after the fifth review. Live AI only.
+CASES.update({name: (direction, genre, None) for name, direction, genre in (
+    ('new-large', '금관과 낮은 현이 두텁게 쌓이는 후기 낭만 관현악을 크게 듣고 싶어. 말러는 말고.', '클래식'),
+    ('new-modern', '20세기 이후에 작곡된 대편성 관현악 가운데 처음 듣기에 좋은 음반을 골라줘.', '클래식'),
+    ('new-hall', '콘서트홀의 앞뒤 깊이와 자연스러운 잔향이 느껴지는 관현악 녹음을 듣고 싶어.', '클래식'),
+    ('new-bass', '콘트라베이스 줄의 울림과 심벌의 여운이 또렷하게 들리는 소편성 재즈 녹음을 추천해줘.', '재즈'),
+    ('new-trio-classical', '바이올린, 첼로, 피아노로 연주하는 피아노 삼중주를 듣고 싶어. 브람스나 슈베르트 말고 덜 알려진 작품으로.', '클래식'),
+    ('new-trio-jazz', '베이스와 드럼이 피아노만큼 앞에 나서는 피아노 트리오 음반을 찾아줘.', '재즈'),
+    ('new-concerto', '오늘 저녁에 집중해서 들을 협주곡 음반을 골라줘.', '클래식'),
+    ('new-la-mer', '드뷔시 바다를 여러 지휘자의 연주로 비교하고 싶어.', '클래식'),
+    ('new-sibelius', '시벨리우스 교향곡 5번의 서로 다른 녹음을 비교해서 듣고 싶어.', '클래식'),
+    ('new-abbado', '클라우디오 아바도가 지휘한 브람스 교향곡 4번을 찾아줘.', '클래식'),
+    ('new-gould', '글렌 굴드가 1981년에 녹음한 바흐 골드베르크 변주곡을 찾아줘.', '클래식'))})
+
 
 def run(case, live, profile=None, personalized=False):
     direction, genre, proposal = CASES[case]
@@ -137,7 +151,7 @@ def run(case, live, profile=None, personalized=False):
         result = app.session_state['recommendations'] if 'recommendations' in app.session_state else {}
         return dict(case=case, diagnostics=result.get('diagnostics'), elapsed=round(time.monotonic()-started, 2),
                     trace=app.session_state['discovery_trace'] if 'discovery_trace' in app.session_state else [], profile=profile, personalized=personalized, model='live' if live else 'fixture', errors=[w.value for w in [*app.error,*app.exception,*app.warning]],
-                    info=[result['plan']['summary']] if result else [], cards=[{k:a.get(k) for k in ('metadata','provider','id','title','artists','matchedTrack','matchedArtists','url','artwork','country','reason','basisIds','sourceNote','sources','releaseDate','catalogueOrigin','referenceOnly','recordingEvidence','listeningPoint','recordedYear','recordedBasis','sessionUnconfirmed','sessionAsked','explanation','direction')} for a in result.get('albums',[])])
+                    info=[result['plan']['summary']] if result else [], cards=[{k:a.get(k) for k in ('metadata','provider','id','title','artists','matchedTrack','matchedArtists','url','artwork','country','reason','listen','basisIds','sourceNote','sources','releaseDate','catalogueOrigin','referenceOnly','recordingEvidence','listeningPoint','recordedYear','recordedBasis','sessionUnconfirmed','sessionAsked','explanation','direction')} for a in result.get('albums',[])])
 
 
 def failures(result):

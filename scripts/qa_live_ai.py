@@ -34,9 +34,13 @@ def load_cases(code):
 # Synthetic listening history. 'personal' and 'wide-orchestral' are the same request.
 HISTORY = {'personal@large': ('personal', '대편성 총주·잔향·현악 선명도 선호', True),
            'personal@chamber': ('personal', '실내악적 규모·친밀하고 부드러운 음악 선호', True),
+           'new-concerto@large': ('new-concerto', '두터운 현과 금관의 총주, 홀의 깊은 울림을 좋아함', True),
+           'new-concerto@small': ('new-concerto', '작은 편성, 가볍고 투명한 소리와 또렷한 독주를 좋아함', True),
            'wide-orchestral@off': ('wide-orchestral', '대편성 총주·잔향·현악 선명도 선호', False)}
 FINAL = ('rach-one', 'jupiter-sound', 'mahler', 'karajan-nine', 'wide-orchestral@off', 'wide-jazz', 'trio', 'sound',
          'personal@large', 'personal@chamber', 'ambiguous-ai', 'missing')
+NEW = ('new-large', 'new-modern', 'new-hall', 'new-bass', 'new-trio-classical', 'new-trio-jazz', 'new-concerto@large',
+       'new-concerto@small', 'new-la-mer', 'new-sibelius', 'new-abbado', 'new-gould')
 PLAN = ('wide-orchestral', 'wide-jazz', 'trio', 'sound', 'karajan-nine', 'missing')
 PRICES = {'gpt-4.1-mini': (.40, 1.60), 'gpt-6-luna': (.10, .50)}  # USD per million tokens, 2026-12-25.
 IMAGE_TOKENS = 10000  # Reported so far: 1319 to 2431.
@@ -120,6 +124,7 @@ if __name__ == '__main__':
     parser.add_argument('--repeat', type=int, default=1)
     parser.add_argument('--code', type=Path, default=HERE, help='checkout of the app to test')
     parser.add_argument('--final', action='store_true', help='the twelve scenarios of the final check')
+    parser.add_argument('--new', action='store_true', help='twelve requests that no earlier run used')
     parser.add_argument('--approved', action='store_true', help='the owner approved this cost')
     args = parser.parse_args()
     if not args.approved:
@@ -128,7 +133,7 @@ if __name__ == '__main__':
     meter = Meter(args.ledger, args.limit, args.dollars, args.effort)
     with patch.dict(os.environ, {'OPENAI_API_KEY': os.environ.get('OPENAI_API_KEY') or 'placeholder', 'OPENAI_MODEL': args.model}), \
             patch('requests.post', meter):
-        for attempt, name in [(i + 1, name) for i in range(args.repeat) for name in (FINAL if args.final else args.cases)]:
+        for attempt, name in [(i + 1, name) for i in range(args.repeat) for name in (FINAL if args.final else NEW if args.new else args.cases)]:
             before = len(meter.rows)
             if before >= args.limit:
                 print(f'Call limit reached before {name}, attempt {attempt}: not run', file=sys.stderr)

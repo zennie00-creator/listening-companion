@@ -111,3 +111,12 @@ class ConditionTests(unittest.TestCase):
         with patch.object(music, 'titled_recordings', return_value=found):
             result, _ = run(leads, 'work_comparison', '드뷔시 바다의 여러 연주를 비교하고 싶어요', {'Alba Orr': found[:1]})
         self.assertEqual(7, result['diagnostics']['confirmed'])
+
+    def test_a_whole_catalogue_question_survives_two_refusals(self):
+        refused = music.CatalogueRefused('403')
+        with music.discovery_budget(), patch.object(music.time, 'sleep'), patch.object(music, 'apple_search', side_effect=[refused, refused, []]) as lookup:
+            self.assertEqual([], music.catalogue_recordings('Sibelius', 'Symphony No. 5'))
+        self.assertEqual(3, lookup.call_count)
+        with music.discovery_budget(4), patch.object(music, 'apple_search', side_effect=refused) as lookup:
+            self.assertRaises(music.CatalogueRefused, music.titled_recordings, 'Debussy', ['La mer'])
+        self.assertEqual(1, lookup.call_count)
