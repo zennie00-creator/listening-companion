@@ -125,6 +125,7 @@ if __name__ == '__main__':
     parser.add_argument('--code', type=Path, default=HERE, help='checkout of the app to test')
     parser.add_argument('--final', action='store_true', help='the twelve scenarios of the final check')
     parser.add_argument('--new', action='store_true', help='twelve requests that no earlier run used')
+    parser.add_argument('--pause', type=int, default=0, help='seconds between requests: Apple allows about 20 searches a minute')
     parser.add_argument('--approved', action='store_true', help='the owner approved this cost')
     args = parser.parse_args()
     if not args.approved:
@@ -135,6 +136,8 @@ if __name__ == '__main__':
             patch('requests.post', meter):
         for attempt, name in [(i + 1, name) for i in range(args.repeat) for name in (FINAL if args.final else NEW if args.new else args.cases)]:
             before = len(meter.rows)
+            if before and args.pause:
+                time.sleep(args.pause)
             if before >= args.limit:
                 print(f'Call limit reached before {name}, attempt {attempt}: not run', file=sys.stderr)
                 continue

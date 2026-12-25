@@ -120,3 +120,13 @@ class ConditionTests(unittest.TestCase):
         with music.discovery_budget(4), patch.object(music, 'apple_search', side_effect=refused) as lookup:
             self.assertRaises(music.CatalogueRefused, music.titled_recordings, 'Debussy', ['La mer'])
         self.assertEqual(1, lookup.call_count)
+
+    def test_a_listening_spot_stays_with_its_composition(self):
+        spot = '첫머리의 독주 트럼펫을 들어보세요.'
+        wrong = search('Van Cliburn', 'x', composer='Tchaikovsky', workAliases=['Piano Concerto No. 1'], listen=spot)
+        rows = [album(n, 'Rachmaninoff: Piano Concerto No. 1', f'{name} & {name.split()[1]} Symphony', 'Piano Concerto No. 1 in F-Sharp Minor, Op. 1: I')
+                for n, name in enumerate(('Alba Orr', 'Bela Nagy'), 1)]
+        with patch.object(music, 'catalogue_recordings', return_value=rows):
+            result, _ = run([wrong], 'work_comparison', '라흐마니노프 1번 피아노 협주곡', {})
+        self.assertEqual([None, None], [a['listen'] or None for a in result['albums']])
+        self.assertEqual(2, len(result['albums']))

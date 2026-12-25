@@ -573,17 +573,19 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
     if broad:
         unsure = complete_credits(unsure)[0]
     accepted = accepted + extra + unsure
-    spots = list(dict.fromkeys(s['listen'] for s in leads if s.get('listen')))
+    # A place to listen for belongs to one composition: leads about another work, or an album looked up by its group, get none of these.
+    subject = work_keys(*((work[0], [work[1]]) if work else titled)) if work or titled else set()
+    spots = list(dict.fromkeys(s['listen'] for s in leads if s.get('listen') and lead_identity(catalogue_lead(s))['works'] & subject))
     for index, entry in enumerate(accepted):
         if distinct <= index < distinct + len(extra):
             entry = dict(entry, album=dict(entry['album'], sessionUnconfirmed=True))
         album = dict(entry['album'] | guide.get(entry['album']['id'], {}), basisIds=entry['search']['basisIds'])
         listen = entry['search'].get('listen')
-        if spots and (open_work or album.get('lookedUp')):
+        if spots and (open_work or album.get('lookedUp')) and 'group' not in entry['search']:
             # Every card holds the same composition, so a place in it serves each performance.
             listen = listen or spots[index % len(spots)]
         card = explain(album, '' if 'insteadOf' in album else supported_reason(entry['search']['reason'], album), audio, orchestral,
-                       listen if listen or not spots else '')
+                       listen or (None if not any(s.get('listen') for s in leads) else ''))
         if index >= distinct:
             card['direction'] = 'session' if index < distinct + len(extra) else 'unsure'
         elif 'group' in entry['search']:
