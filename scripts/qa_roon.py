@@ -51,6 +51,7 @@ def main():
         rows, titles = compare_local(cards, observations), {display_key(o)[0] for o in observations}
         print(json.dumps(dict(case=args.case, cards=len(cards), roon_albums=len(observations),
                               title_and_credit_matches=sum(r['roon_display_match'] for r in rows),
+                              fewer_names_matches=sum(r['roon_partial_match'] for r in rows),
                               title_only_matches=sum(display_key(c)[0] in titles for c in cards)), ensure_ascii=False))
         return
     for mode, evidence in [('OFF', []), ('ON', observations)]:

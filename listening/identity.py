@@ -106,8 +106,19 @@ def work_keys(composer, names):
     return keys
 
 
+# Orchestras that catalogues print under two names. Extend only with verified pairs.
+_ORCHESTRAS = [(r'wiener philharmoniker|vienna philharmonic(?: orchestra)?', 'Vienna Philharmonic'),
+               (r'berliner philharmoniker|berlin philharmonic(?: orchestra)?', 'Berlin Philharmonic'),
+               (r'bayerisches staatsorchester', 'Bavarian State Orchestra'),
+               (r'new york philharmonic(?: orchestra)?|new yorker philharmoniker', 'New York Philharmonic')]
+
+
 def performer_parts(credit):
-    parts = (normalize(part) for part in re.split(r'\s*(?:&|;|/|,|·|\band\b)\s*', credit or '', flags=re.I))
+    credit = credit or ''
+    for pattern, name in _ORCHESTRAS:
+        credit = re.sub(r'\b(?:' + pattern + r')\b', name, credit, flags=re.I)
+    credit = re.sub(r'\b(?:sir|dame|the)\s+', '', credit, flags=re.I)
+    parts = (normalize(part) for part in re.split(r'\s*(?:&|;|/|,|·|\band\b)\s*', credit, flags=re.I))
     return {part for part in parts if len(part) > 2}
 
 
@@ -115,7 +126,7 @@ def performer_key(credit):
     return '|'.join(sorted(performer_parts(credit)))
 
 
-_ENSEMBLE = re.compile(r'orche?st|philharmoni|symphon|sinfoni|staatskapelle|kapelle|ensemble|choir|chorus|chor\b|consort|academy')
+_ENSEMBLE = re.compile(r'orche?st|philharmoni|symphon|sinfoni|staatskapelle|kapelle|ensemble|choir|chorus|singverein|chor\b|consort|academy')
 
 
 def soloists(credit):

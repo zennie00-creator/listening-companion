@@ -246,6 +246,26 @@ class ContractTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             Candidate('Apple Music', '1', 'T', 'C', evidence='track', session='1962')
 
+    def test_roon_markup_and_known_spellings_still_need_every_name(self):
+        card = Candidate.catalogue(album(1, 'Mahler: Symphony No. 2', 'Vienna Philharmonic & Sir Georg Solti'))
+        def seen(*credits):
+            return [Candidate.browse_album(dict(item_key=str(i), title=card.title, subtitle=c), 'now') for i, c in enumerate(credits)]
+        def verdict(*credits):
+            row = compare_local([card], seen(*credits))[0]
+            return row['roon_display_match'], row['roon_partial_match']
+        self.assertEqual(seen('[[12|Georg Solti]] / [[3|Wiener Philharmoniker]]')[0].credits, 'Georg Solti / Wiener Philharmoniker')
+        self.assertEqual(verdict('[[12|Georg Solti]] / [[3|Wiener Philharmoniker]]'), (True, False))
+        self.assertEqual(verdict('[[12|Georg Solti]]'), (False, True))
+        self.assertEqual(verdict('Georg Solti', 'Georg Solti, Vienna Philharmonic, A Singer'), (False, False))
+        self.assertEqual(verdict('Wiener Philharmoniker'), (False, False))
+        self.assertEqual(verdict('Georg Solti, Chicago Symphony Orchestra'), (False, False))
+        self.assertEqual(verdict('Another Conductor'), (False, False))
+
+    def test_honorific_or_orchestra_spelling_is_not_a_new_performance(self):
+        track = 'Symphony No. 9: IV'
+        self.assertEqual(shared_edition(edition_keys(album(1, 'A', 'Sir Georg Solti & Wiener Philharmoniker', track)),
+                                        edition_keys(album(2, 'B', 'Vienna Philharmonic & Georg Solti', track))), 'unknown')
+
     def test_one_roon_album_found_by_two_queries_is_one_observation(self):
         item = dict(title='Debut', subtitle='Trio', hint='list')
         rows = [dict(query=q, path=['search', 'Albums'], list=dict(title='Albums'), observedAt='now',
