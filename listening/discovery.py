@@ -13,7 +13,7 @@ from .explanation import explain
 from .identity import catalogue_words, composer_key, edition_keys, performer_key, performer_parts, reference_work_keys, shared_edition, soloists, work_keys
 from .links import MusicError
 from .query import catalogue_english, composers_in
-from .requested import claims_session, requested_years, supported_reason, undated_lead
+from .requested import claims_session, named_work, requested_years, supported_reason, undated_lead
 from .store import now
 
 _EDITION = re.compile(r'(?:\s+[(\[]?(?:(?:19|20)\d\d|remaster(?:ed)?)[)\]]?)+\s*$', re.I)
@@ -359,6 +359,14 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
     elif wants_more and not guide and not any('named' in s for s in plan['searches']):
         shortage.append('supplemental plan skipped')
         music.discovery_event('supplemental plan skipped', reason='less than 16 seconds remaining')
+    work = named_work(request['direction'])
+    if not accepted and work and not guide and not wanted_years and not any('named' in s for s in plan['searches']):
+        # None of the proposed performers could be verified; the work itself may still be listed.
+        music.discovery_event('named work looked up', work=' '.join(work))
+        resolve_twice([dict(term=' '.join(work), artist='', reason='', basisIds=[], named=work)])
+        if accepted:
+            broad, plan = False, dict(plan, scope='work_comparison', summary='AI가 제안한 음반을 확인하지 못해 같은 작품의 녹음을 카탈로그에서 직접 찾았습니다. '
+                                      '요청에 적은 연주자나 다른 조건과 맞는지는 확인하지 않았습니다.')
 
     if not broad and plan.get('scope') != 'exact_album':
         before, accepted, rejected = len(accepted), *choose(pool, broad, excluded_ids, excluded_keys, limit, fill=True)

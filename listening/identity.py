@@ -42,8 +42,15 @@ _COMPOSERS = {
     '시벨리우스': 'sibelius', '슈트라우스': 'strauss', '스트라빈스키': 'stravinsky', '차이콥스키': 'tchaikovsky',
     '비발디': 'vivaldi', '바그너': 'wagner',
 }
-_SPELLINGS = {'rachmaninov': 'rachmaninoff', 'tschaikowsky': 'tchaikovsky', 'moussorgsky': 'mussorgsky',
-              'strawinsky': 'stravinsky', 'schonberg': 'schoenberg', 'prokofieff': 'prokofiev'}
+# Releases print these surnames in more than one Latin spelling.
+_SPELLINGS = {variant: name for name, variants in {
+    'rachmaninoff': ('rachmaninov', 'rachmaninow', 'rakhmaninov'),
+    'tchaikovsky': ('tchaikowsky', 'tschaikowsky', 'chaikovsky'),
+    'prokofiev': ('prokofieff', 'prokofjew'), 'shostakovich': ('schostakowitsch', 'chostakovitch'),
+    'mussorgsky': ('moussorgsky', 'musorgsky'), 'scriabin': ('skriabin', 'skrjabin'), 'stravinsky': ('strawinsky',),
+    'handel': ('haendel',), 'glazunov': ('glazounov', 'glasunow'), 'korsakov': ('korsakow', 'korsakoff'),
+    'schoenberg': ('schonberg',),
+}.items() for variant in variants}
 _SURNAMES = set(_COMPOSERS.values())
 
 
@@ -54,6 +61,13 @@ def composer_key(name):
         return korean
     words = [w for w in catalogue_words(name or '') if w not in ('jr', 'sr', 'ii', 'iii')]
     return _SPELLINGS.get(words[-1], words[-1]) if words else ''
+
+
+def names_composer(text, composer):
+    key = composer_key(composer)
+    group = [key, *(variant for variant, name in _SPELLINGS.items() if name == key)]
+    # A first name adds nothing for these surnames: 'Sergey' has variants too.
+    return any(contains_name(text, name) for name in (group if len(group) > 1 else (composer,)))
 
 
 # Titles that catalogues print in more than one language.

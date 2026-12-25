@@ -53,6 +53,15 @@ class LeadTests(unittest.TestCase):
             self.assertEqual([NINTH['title']], self.found(term, 'Herbert von Karajan', NINTH), term)
         self.assertEqual([], self.found('Beethoven Symphony No. 7 Karajan 1962', 'Herbert von Karajan', NINTH))
 
+    def test_a_composer_is_found_in_another_spelling(self):
+        row = dict(kind='song', trackName='Symphony No. 2 in E Minor, Op. 27: III. Adagio', artistName='Vladimir Ashkenazy',
+                   collectionId=9, collectionName='Rachmaninov: Symphonies')
+        with patch('listening.music.apple_search', return_value=[row]), \
+                patch('listening.music.collection_metadata', side_effect=lambda albums: list(albums.values())):
+            for composer, found in (('Rachmaninoff', 1), ('Sergei Rachmaninoff', 1), ('Brahms', 0)):
+                self.assertEqual(found, len(music.work_recordings('x', 'Vladimir Ashkenazy', ['Symphony No. 2'], composer)), composer)
+        self.assertFalse(music.names_composer('Johann Strauss: Waltzes', 'Stravinsky'))
+
     def test_a_year_that_is_the_title_is_kept(self):
         row = dict(id='2', title='1984 (Remastered)', artists='Van Halen')
         self.assertEqual([row['title']], self.found('1984', 'Van Halen', row))
@@ -147,6 +156,15 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual((['Rachmaninoff: Album 1', 'Rachmaninoff: Album 3'], 1), (cards, len(asked)))
         self.assertEqual([], self.discover(NEW, '모차르트 교향곡 99번의 특정 녹음.', ask)[0])
         self.assertTrue(self.result['plan']['clarification'])
+
+    def test_a_named_work_is_looked_up_when_no_proposed_performer_is_found(self):
+        self.songs = [dict(kind='song', trackName='Piano Concerto No. 2 in C Minor, Op. 18: I. Moderato', collectionId=7,
+                           collectionName='Rachmaninov: Piano Concertos', artistName='Vladimir Ashkenazy & London Symphony Orchestra')]
+        plan = dict(summary='', scope='work_comparison', searches=[dict(term='x', artist='Daniil Trifonov', reason='', basisIds=[])])
+        cards, _ = self.discover(NEW, '라흐마니노프 피아노 협주곡 2번', plan, dict(searches=[], clarification='x'))
+        self.assertEqual(['Rachmaninov: Piano Concertos'], cards)
+        # Whoever the request named, these cards were not checked against it.
+        self.assertIn('확인하지 않았습니다', self.result['plan']['summary'])
 
     def test_the_performer_in_the_term_does_not_hide_a_numbered_work(self):
         found = music.discover_album('Beethoven Symphony No. 9 Karajan', 'Herbert von Karajan', lambda q, p: [NINTH])

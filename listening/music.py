@@ -12,7 +12,7 @@ from urllib.parse import urlsplit, urlunsplit, urlencode
 
 
 from .experience import album_identity
-from .identity import (catalogue_words, composer_key, contains_name, edition_keys, fold, normalize, performer_key,
+from .identity import (catalogue_words, composer_key, contains_name, edition_keys, fold, names_composer, normalize, performer_key,
                        recorded_year, reference_work_keys, work_keys)
 from .links import MusicError, manual_album
 from .query import catalogue_english
@@ -410,7 +410,7 @@ def work_tracks(term, artist, aliases, composer=''):
             album = apple_collection(row)
             if album:
                 # The search term is not composer evidence. Anthologies often omit it.
-                if composer and not any(contains_name(row.get(field) or '', composer)
+                if composer and not any(names_composer(row.get(field) or '', composer)
                                         for field in ('collectionName', 'trackName', 'composerName', 'artistName')):
                     continue
                 alias = next(name for name in numbered or aliases if contains_name(title, name))
@@ -430,7 +430,7 @@ def catalogue_recordings(composer, title):
     for row in apple_search(f'{composer} {title}', 'song'):
         track, credit = row.get('trackName') or '', performer_key(row.get('artistName') or '')
         if (row.get('kind') != 'song' or not contains_name(track, title) or not credit or credit in credits
-                or not contains_name(row.get('collectionName') or '', composer)
+                or not names_composer(row.get('collectionName') or '', composer)
                 # An orchestral work by one player is an arrangement.
                 or not (re.search('Sonata|Quartet', title) or '|' in credit or ',' in row['artistName'])):
             continue
