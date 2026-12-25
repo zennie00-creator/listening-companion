@@ -95,6 +95,34 @@ class UITests(unittest.TestCase):
         self.assertEqual(notes[0]['content'], '합성 테스트 감상')
         self.assertTrue(__import__('json').loads(notes[0]['albumDetails'])['userProvided'])
 
+    def test_now_playing_link_fills_a_new_note_but_saves_nothing(self):
+        at = self.AppTest.from_file(self.path, default_timeout=30)
+        at.query_params['now'] = '합성 앨범\n합성 연주자\n합성 곡'
+        at.run()
+        self.assertFalse(at.exception)
+        self.assertEqual(at.radio[0].value, '감상 기록')
+        field = lambda label: next(w for w in at.text_area if w.label == label)
+        self.assertEqual(field('듣던 음반 · 작품 · 연주자').value, '합성 앨범\n합성 연주자\n합성 곡')
+        self.assertEqual(next(w for w in at.text_input if w.label == '음반명 · 작품 · 아티스트').value, '합성 앨범')
+        self.assertNotIn('now', at.query_params)
+        self.assertFalse(Store(self.url).list('note'))
+        field('감상').set_value('합성 감상')
+        next(w for w in at.button if w.label == '감상 저장하기').click().run()
+        note = Store(self.url).list('note')[0]
+        self.assertEqual((note['albumHint'], note.get('albumId')), ('합성 앨범\n합성 연주자\n합성 곡', None))
+        self.assertEqual(field('듣던 음반 · 작품 · 연주자').value, '')
+
+    def test_now_playing_link_is_limited_and_blank_text_is_ignored(self):
+        at = self.AppTest.from_file(self.path, default_timeout=30)
+        at.query_params['now'] = 'x' * 5000
+        at.run()
+        self.assertEqual(len(next(w for w in at.text_area if w.label.startswith('듣던 음반')).value), 1000)
+        at = self.AppTest.from_file(self.path, default_timeout=30)
+        at.query_params['now'] = '  '
+        at.run()
+        self.assertFalse(at.exception)
+        self.assertEqual(at.radio[0].value, '오늘의 음악')
+
     def test_cloud_refuses_ephemeral_sqlite_before_showing_data(self):
         Store(self.url).save('note', {'content': 'must-not-be-visible'})
         with patch.dict(os.environ, {'LC_DEPLOYMENT_MODE': 'cloud'}):
@@ -188,13 +216,16 @@ class UITests(unittest.TestCase):
                     'NOTION_TOKEN': 'synthetic-ci-only-token', 'NOTION_PAGE_ID': ROOT,
                     'APP_PASSWORD': 'synthetic test password', 'APP_PASSWORD_HASH': ''}
         with patch.dict(os.environ, settings), patch('listening.notion_store.NotionStore', return_value=store):
-            at = self.AppTest.from_file(self.path, default_timeout=30).run()
+            at = self.AppTest.from_file(self.path, default_timeout=30)
+            at.query_params['now'] = '합성 앨범'
+            at.run()
             self.assertEqual(len(at.exception), 0)
             self.assertEqual(len(at.radio), 0)
             next(w for w in at.text_input if w.label == '앱 비밀번호').set_value('synthetic test password')
             next(w for w in at.button if w.label == '감상실 열기').click().run()
             self.assertEqual(len(at.exception), 0)
-            at.radio[0].set_value('감상 기록').run()
+            self.assertEqual(at.radio[0].value, '감상 기록')
+            self.assertEqual(next(w for w in at.text_area if w.label.startswith('듣던 음반')).value, '합성 앨범')
             next(w for w in at.text_area if w.label == '감상').set_value('Notion 합성 테스트 감상')
             next(w for w in at.button if w.label == '감상 저장하기').click().run()
             self.assertEqual(len(at.exception), 0)

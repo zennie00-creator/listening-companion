@@ -2,8 +2,8 @@
   "name": "listening-companion-roon-probe",
   "private": true,
   "version": "0.2.0",
-  "scripts": {"test": "node --test probe.test.js", "start": "node probe.js"},
-  "engines": {"node": ">=18.3"},
+  "scripts": {"test": "node --test probe.test.js now.test.js", "start": "node probe.js", "now": "node now.js"},
+  "engines": {"node": ">=18.17"},
   "dependencies": {
     "node-roon-api": "https://codeload.github.com/RoonLabs/node-roon-api/tar.gz/055dae6c2ac45b6c738aa3b9e5ac1fd722ed60e8",
     "node-roon-api-browse": "https://codeload.github.com/RoonLabs/node-roon-api-browse/tar.gz/98adcbaba3a30fd6ce109c1f04cd361536143222",
