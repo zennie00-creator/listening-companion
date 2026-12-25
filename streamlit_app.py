@@ -16,7 +16,7 @@ from listening.notion_store import NotionStore, NotionError
 from listening.experience import score_rows, IMPRESSIONS, DECISIONS, editorial_selection, reaction_active, album_identity
 from listening.music import (MusicError, apple_albums, brainz_albums, manual_album, plan_searches, photo_clues,
                             discovery_budget, discovery_event)
-from listening.requested import ambiguous_work, named_work
+from listening.requested import ambiguous_work, named_work, recorded_span, work_choices
 
 st.set_page_config(page_title='Listening Companion', page_icon='🎧', layout='wide')
 st.markdown('''<style>
@@ -123,6 +123,9 @@ def render_candidate(album, key, choose=True):
             if album.get('recordedYear'):
                 basis = '카탈로그 표기' if album.get('recordedBasis') == 'catalogue text' else '날짜가 있는 참고 자료'
                 st.caption(f"녹음 시기 · {album['recordedYear']}년 ({basis})")
+            elif recorded_span(album):
+                first, last = recorded_span(album)
+                st.caption(f'음반 제목의 녹음 시기 · {first}~{last}년. 이 수록곡의 정확한 녹음 연도는 확인하지 못했습니다.')
             elif album.get('sessionUnconfirmed'):
                 st.caption(f"별개 녹음인지 미확인 · 카탈로그의 수록곡 발매 연도({album['trackReleaseYear']})가 달라 비교 후보로 표시합니다. 재발매일 수 있습니다.")
             elif album.get('sessionAsked'):
@@ -172,11 +175,12 @@ def save_reaction(store, album, action):
     return value
 
 
-def find_recommendations(store, notes, api_key, model, request, more=False):
+def find_recommendations(store, notes, api_key, model, request, more=False, direction=''):
+    """direction: the request with the chosen work written in, when the listener answered the app's question."""
     with discovery_budget() as events:
         st.session_state['discovery_trace'] = events
         try:
-            _find_recommendations(store, notes, api_key, model, request, more)
+            _find_recommendations(store, notes, api_key, model, request, more, direction)
         finally:
             discovery_event('finished')
 
@@ -187,7 +191,7 @@ def named_plan(work):
                 searches=[dict(term=' '.join(work), artist='', reason='', basisIds=[], named=work)])
 
 
-def _find_recommendations(store, notes, api_key, model, request, more):
+def _find_recommendations(store, notes, api_key, model, request, more, direction=''):
     if not api_key:
         raise MusicError('AI 키가 연결되지 않았습니다. 아래의 음반 직접 검색과 리뷰 음반 비교를 사용할 수 있습니다.')
     text = '\n'.join(filter(None, [request['direction'].strip(), '오늘 듣고 싶은 장르: ' + request['genre'].strip() if request['genre'].strip() else '']))
@@ -199,6 +203,8 @@ def _find_recommendations(store, notes, api_key, model, request, more):
     if request['use_history']:
         history = history + [{'id': 'reaction:' + r['id'], 'kind': '관심 반응' if r['action'] == 'interested' else '들은 사실 또는 이번 탐색 제외', 'content': r.get('albumTitle', '') + ' · ' + r.get('albumArtists', '') + ' · ' + r['action']} for r in reactions]
     previous = st.session_state.get('recommendations', {})
+    direction = direction or (previous.get('direction', '') if more else '')
+    asked, request = request, dict(request, direction=direction or request['direction'])
     seen = previous.get('seen', []) if more else []
     round_index = previous.get('round', 0) + 1 if more else 0
     question = ambiguous_work(request['direction'], request['genre'])
@@ -206,7 +212,7 @@ def _find_recommendations(store, notes, api_key, model, request, more):
         # Known cases are settled here, without a paid call.
         discovery_event('ambiguous work')
         st.session_state['recommendations'] = dict(plan=dict(summary=question, clarification=True, searches=[]), albums=[], errors=[],
-                                                    request=request, round=round_index, seen=seen)
+                                                    request=asked, round=round_index, seen=seen)
         return
     discovery_event('model plan requested')
     plan = plan_searches(api_key, model, request['direction'], request['genre'], request['goals'], history,
@@ -218,11 +224,12 @@ def _find_recommendations(store, notes, api_key, model, request, more):
         discovery_event('needless question', work=' '.join(named))
         plan = named_plan(named)
     if plan.get('clarification'):
-        st.session_state['recommendations'] = dict(plan=plan, albums=[], errors=[], request=request,
+        st.session_state['recommendations'] = dict(plan=plan, albums=[], errors=[], request=asked, direction=direction,
                                                     round=round_index, seen=seen)
         return
     st.session_state['recommendations'] = select_recordings(plan, request, notes, reactions, previous, more,
                                                          seen, round_index, history, api_key, model, note_album)
+    st.session_state['recommendations'].update(request=asked, direction=direction)
 
 
 def discover(store, notes, api_key, model):
@@ -263,7 +270,20 @@ def discover(store, notes, api_key, model):
         for error in result['errors']:
             st.warning(error)
         if result['plan'].get('clarification'):
-            st.caption('위 입력란에서 조건을 보완하고 다시 검색해 주세요.')
+            asked = result['request']
+            found = None if result.get('direction') else work_choices(asked['direction'], asked['genre'])
+            if not found or request != asked:
+                st.caption('위 입력란에서 조건을 보완하고 다시 검색해 주세요.')
+                return
+            st.caption('작품을 고르면 나머지 조건은 그대로 두고 바로 찾습니다.')
+            for column, (work, direction) in zip(st.columns(len(found[1])), found[1].items()):
+                if column.button(work, key='work_' + work):
+                    try:
+                        with st.spinner(f'{work} 음반을 찾고 있습니다…'):
+                            find_recommendations(store, notes, api_key, model, request, direction=direction)
+                        st.rerun()
+                    except MusicError as error:
+                        st.error(str(error))
             return
         if result['round'] and not result['albums']:
             st.info('앞서 표시한 후보를 제외하고 새로운 음반을 확인하지 못했습니다.')

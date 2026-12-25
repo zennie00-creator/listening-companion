@@ -1,7 +1,7 @@
 """What the user's own words settle, before and after the model answers. No network."""
 import unittest
 
-from listening.requested import ambiguous_work, claims_session, named_work, recorded_year, requested_years, supported_reason, undated_lead
+from listening.requested import ambiguous_work, claims_session, named_work, recorded_span, recorded_year, requested_years, supported_reason, undated_lead, work_choices
 
 
 class AmbiguousWorkTests(unittest.TestCase):
@@ -9,6 +9,21 @@ class AmbiguousWorkTests(unittest.TestCase):
         for text in ('라흐마니노프 2번 추천해줘.', '라흐마니노프의 제2번', '라흐마니노프 2번 듣고 싶어', 'Rachmaninoff No. 2',
                      '차이코프스키 1번', '브람스 1번 명반', '쇼스타코비치 1번', '모차르트 21번'):
             self.assertIn('어느 작품', ambiguous_work(text), text)
+
+    def test_each_choice_is_the_request_with_that_work_written_in(self):
+        name, choices = work_choices('밤에 라흐마니노프의 제2번을 듣고 싶어')
+        self.assertEqual('라흐마니노프 2번', name)
+        self.assertEqual({'피아노 협주곡 2번': '밤에 라흐마니노프 피아노 협주곡 2번을 듣고 싶어',
+                          '교향곡 2번': '밤에 라흐마니노프 교향곡 2번을 듣고 싶어'}, choices)
+        for text in ('베토벤 5번', 'Rachmaninoff No. 2', '바르톡 2번', '프란츠 리스트 1번'):
+            for direction in work_choices(text)[1].values():
+                self.assertIsNone(work_choices(direction), direction)
+
+    def test_a_period_in_the_title_is_not_one_recording_year(self):
+        album = dict(title='Beethoven: 9 Symphonies (Recordings from 1961-62)')
+        self.assertEqual(((1961, 1962), ''), (recorded_span(album), recorded_year(album)))
+        for title in ('Symphony No. 9 (Remastered recordings 1961-62)', 'Works 1961-1962', 'Recorded 1962', 'Recordings 1962-1955'):
+            self.assertIsNone(recorded_span(dict(title=title)), title)
 
     def test_a_named_or_unique_work_is_not(self):
         for text in ('라흐마니노프 교향곡 2번', '라흐마니노프 피아노 협주곡 2번', 'Rachmaninoff Piano Concerto No. 2', 'Rachmaninoff Symphony No. 2',

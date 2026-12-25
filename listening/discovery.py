@@ -13,7 +13,7 @@ from .explanation import explain
 from .identity import catalogue_words, composer_key, edition_keys, performer_key, performer_parts, reference_work_keys, shared_edition, soloists, work_keys
 from .links import MusicError
 from .query import catalogue_english, composers_in
-from .requested import claims_session, named_work, requested_years, supported_reason, undated_lead
+from .requested import claims_session, named_work, recorded_span, requested_years, supported_reason, undated_lead
 from .store import now
 
 _EDITION = re.compile(r'(?:\s+[(\[]?(?:(?:19|20)\d\d|remaster(?:ed)?)[)\]]?)+\s*$', re.I)
@@ -318,6 +318,11 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
             for album in other:
                 music.discovery_event('other recording year', id=album_identity(album['id']), year=album['recordedYear'])
             found = [album for album in found if album not in other]
+            if wanted_years:
+                # A title such as 'Recordings from 1961-62' is the closest evidence a release may offer.
+                spans = {album['id']: recorded_span(album) for album in found}
+                found.sort(key=lambda album: not (spans[album['id']] and any(
+                    spans[album['id']][0] <= int(year) <= spans[album['id']][1] for year in wanted_years)))
             if not found:
                 shortage.append('no catalogue match' if lead['artist'] else 'unresolved credit')
             before = len(accepted)

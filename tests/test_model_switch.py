@@ -12,6 +12,7 @@ from streamlit.testing.v1 import AppTest
 
 from listening import music
 from listening.links import MusicError
+from listening.store import Store
 
 OLD, NEW = 'gpt-4.1-mini', 'gpt-6-luna'
 NINTH = dict(id='itunes-us-1', title='Beethoven: Symphony No. 9, Op. 125 "Choral"',
@@ -87,7 +88,7 @@ class LeadTests(unittest.TestCase):
 class ScreenTests(unittest.TestCase):
     rows, songs = {}, None
 
-    def discover(self, model, request, *plans):
+    def discover(self, model, request, *plans, press=()):
         """Run the app's own button on fixed replies; returns the cards and the planner's requests."""
         rows = {'The Melody at Night, with You': 'Keith Jarrett', 'Ballads': 'John Coltrane', 'We Get Requests': 'Oscar Peterson Trio'}
         rows.update(self.rows)
@@ -109,6 +110,12 @@ class ScreenTests(unittest.TestCase):
             next(w for w in app.text_area if w.label == '오늘 듣고 싶은 음악').set_value(request)
             next(w for w in app.button if w.label == '나를 위한 음반 발견하기').click().run()
             self.assertFalse(app.exception)
+            self.pressed = []
+            for label in press:
+                next(w for w in app.button if w.label == label).click().run()
+                self.assertFalse(app.exception)
+                self.pressed.append([a['title'] for a in app.session_state['recommendations']['albums']])
+            self.notes = Store(f'sqlite:///{folder}/t.db').list('note')
             self.captions = [c.value for c in app.caption]
             self.result = app.session_state['recommendations']
             return [a['title'] for a in self.result['albums']], [c.args[3]['direction'] for c in ai.call_args_list]
@@ -132,6 +139,20 @@ class ScreenTests(unittest.TestCase):
             self.assertEqual(([], []), (cards, asked))
             self.assertTrue(self.result['plan']['clarification'])
             self.assertRegex(self.result['plan']['summary'], '피아노 협주곡 2번.*교향곡 2번')
+
+    def test_the_question_offers_each_work_and_searches_the_one_chosen(self):
+        self.songs = [dict(kind='song', trackName='Piano Concerto No. 2 in C Minor, Op. 18: I. Moderato', collectionId=7,
+                           collectionName='Rachmaninov: Piano Concertos', artistName='Vladimir Ashkenazy & London Symphony Orchestra')]
+        plan = dict(summary='', scope='work_comparison', searches=[dict(
+            term='Rachmaninoff Piano Concerto No. 2', artist='Vladimir Ashkenazy', composer='Rachmaninoff',
+            workAliases=['Piano Concerto No. 2'], reason='', basisIds=[])])
+        cards, asked = self.discover(NEW, '라흐마니노프 2번 추천해줘', plan, dict(searches=[], clarification='x'), plan,
+                                     dict(searches=[], clarification='x'), press=('피아노 협주곡 2번', '다른 후보 찾아보기'))
+        self.assertEqual([['Rachmaninov: Piano Concertos'], []], self.pressed)
+        # The chosen work also holds for the next round, and the typed request stays as it was.
+        self.assertTrue(all('라흐마니노프 피아노 협주곡 2번 추천해줘' in text for text in asked), asked)
+        self.assertEqual('라흐마니노프 2번 추천해줘', self.result['request']['direction'])
+        self.assertEqual(['라흐마니노프 2번 추천해줘'], [n['content'] for n in self.notes if n['kind'] == '감상 방향'])
 
     def test_named_work_is_searched(self):
         self.rows = {'Rachmaninoff: Symphony No. 2': 'André Previn', 'Rachmaninoff: Piano Concerto No. 2': 'Sviatoslav Richter'}
@@ -165,6 +186,18 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(['Rachmaninov: Piano Concertos'], cards)
         # Whoever the request named, these cards were not checked against it.
         self.assertIn('확인하지 않았습니다', self.result['plan']['summary'])
+
+    def test_a_release_whose_title_covers_the_wanted_year_comes_first(self):
+        self.songs = [dict(kind='song', trackName='Symphony No. 9 in D Minor, Op. 125: I. Allegro', collectionId=i, collectionName=title,
+                           artistName='Berlin Philharmonic & Herbert von Karajan', releaseDate=date)
+                      for i, title, date in ((1, 'Beethoven: Symphony No. 9', '1984-01-01'),
+                                             (2, 'Beethoven: 9 Symphonies (Recordings from 1961-62)', '1963-01-01'))]
+        plan = dict(summary='', scope='work_comparison', searches=[dict(
+            term='Beethoven Symphony No. 9', artist='Herbert von Karajan', composer='Beethoven', workAliases=['Symphony No. 9'],
+            reason='', basisIds=[])])
+        cards, _ = self.discover(NEW, '카라얀의 1962년 베토벤 교향곡 9번 녹음', plan, dict(searches=[], clarification='x'))
+        self.assertEqual('Beethoven: 9 Symphonies (Recordings from 1961-62)', cards[0])
+        self.assertTrue(any('1961~1962년' in c and '확인하지 못했습니다' in c for c in self.captions))
 
     def test_the_performer_in_the_term_does_not_hide_a_numbered_work(self):
         found = music.discover_album('Beethoven Symphony No. 9 Karajan', 'Herbert von Karajan', lambda q, p: [NINTH])

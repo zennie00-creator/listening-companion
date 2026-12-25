@@ -44,10 +44,11 @@ def named_work(direction):
     return found.pop() if len(found) == 1 else None
 
 
-def ambiguous_work(direction, genre=''):
-    """A question when the request gives a composer and a number that fit several works, else ''."""
+def work_choices(direction, genre=''):
+    """(name, {work: request with that work written in}) when a composer and a number fit several works, else None.
+    Which one is better known does not settle it (Jay): the listener says which work is meant."""
     if _FORM.search(f'{direction} {genre}'):
-        return ''
+        return None
     for composer, numbers in _SHARED:
         # '2번 들었어요' and '2번째' count something else.
         for match in re.finditer(r'(?<![가-힣a-z])(' + composer + r')의?\s*,?\s*(?:제\s*(\d+)\s*번|(\d+)\s*번|(?:no\.?|#)\s*(\d+)(?!\d)|(\d+)(?![\d.%년월일장개곡]|\s*번))'
@@ -55,8 +56,14 @@ def ambiguous_work(direction, genre=''):
             number = int(next(filter(None, match.groups()[1:])))
             if number in numbers:
                 works = [f'{form} {number}번' for form in numbers[number]]
-                return f"{match[1]} {number}번은 {', '.join(works)} 가운데 어느 작품인가요? 작품 이름을 넣어 다시 요청해 주세요."
-    return ''
+                return f'{match[1]} {number}번', {work: f'{direction[:match.start()]}{match[1]} {work}{direction[match.end():]}' for work in works}
+    return None
+
+
+def ambiguous_work(direction, genre=''):
+    """The question for such a request, else ''."""
+    found = work_choices(direction, genre)
+    return f"{found[0]}은 {', '.join(found[1])} 가운데 어느 작품인가요?" if found else ''
 
 
 _YEAR = r'(?<!\d)(?:19|20)\d\d(?!\d)'
@@ -75,6 +82,17 @@ def recorded_year(album):
                 return ''  # A span covers more than one possible session.
             years.update(re.findall(_YEAR, part))
     return years.pop() if len(years) == 1 else ''
+
+
+def recorded_span(album):
+    """(first, last) year when the release title itself says it holds recordings of a period, else None.
+    It does not date one performance, so the session stays unconfirmed."""
+    for part in re.split(r'[()\[\]]', album.get('title') or ''):
+        found = re.search(r'((?:19|20)\d\d)\s*[-–/]\s*((?:19|20)?\d\d)(?!\d)', part)
+        if found and re.search(r'\brecord(?:ed|ings?)\b', part, re.I) and not re.search(_RELEASE_WORD, part, re.I):
+            first, last = int(found[1]), int(found[2] if len(found[2]) == 4 else found[1][:2] + found[2])
+            return (first, last) if first <= last else None
+    return None
 
 
 def claims_session(text):
