@@ -1,5 +1,6 @@
 """Provider-verified catalogue links; AI supplies search clues only."""
 import base64
+import threading
 import time
 import json
 import re
@@ -358,29 +359,51 @@ def catalogue_recordings(composer, title):
     return collection_metadata(albums) if albums else []
 
 
+_BRAINZ_LOCK, _brainz_last = threading.Lock(), 0.0
+
+
+def brainz_turn():
+    """MusicBrainz allows one request a second from an address, whichever visitor asked."""
+    global _brainz_last
+    with _BRAINZ_LOCK:
+        wait = _brainz_last + 1.1 - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        _brainz_last = time.monotonic()
+
+
 def brainz_albums(query):
     import requests
     state = _DISCOVERY.get()
+    failed = MusicError('MusicBrainz에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.')
     if state and state['brainz_failed']:
-        raise MusicError('MusicBrainz에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.')
-    attempts = 1 if state else 3
+        raise failed
+    attempts = 2 if state else 3
     try:
         for attempt in range(attempts):
-            response = catalogue_get('https://musicbrainz.org/ws/2/release/', params={'query': query, 'fmt': 'json', 'limit': 8},
-                headers={'User-Agent': 'ListeningCompanion/1.0 (https://github.com/zennie00-creator/listening-companion)'}, timeout=discovery_timeout(15, 5))
-            if response.status_code not in (429, 503) or attempt == attempts - 1:
+            brainz_turn()
+            # The recommendation still has to finish in time after a second try.
+            last = attempt == attempts - 1 or remaining_discovery_time() < 12
+            try:
+                response = catalogue_get('https://musicbrainz.org/ws/2/release/', params={'query': query, 'fmt': 'json', 'limit': 8},
+                    headers={'User-Agent': 'ListeningCompanion/1.0 (https://github.com/zennie00-creator/listening-companion)'}, timeout=discovery_timeout(15, 5))
+            except requests.ConnectionError as error:
+                if last or isinstance(error, requests.Timeout):
+                    raise
+                continue
+            if response.status_code not in (429, 503) or last:
                 break
             delay = response.headers.get('Retry-After', '')
             if delay and (not delay.isdecimal() or int(delay) > 5):
                 break
-            time.sleep(max(1 + attempt, int(delay or 0)))
+            time.sleep(int(delay or 0))
         response.raise_for_status()
         rows = response.json().get('releases', [])
         discovery_event('MusicBrainz rows', count=len(rows))
     except (requests.RequestException, ValueError):
         if state:
             state['brainz_failed'] = True
-        raise MusicError('MusicBrainz에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.') from None
+        raise failed from None
     result = []
     for row in rows:
         record_id = row.get('id', '')
@@ -512,14 +535,14 @@ def discover_album(title, artist, lookup):
         elif normalize(parts[0]) == normalize(artist):
             title = parts[1]
     query = f'{title} {artist}'
-    error = None
+    errors = []
     for provider in ('Apple Music', 'MusicBrainz'):
         try:
             if provider == 'MusicBrainz':
                 query = f'release:{json.dumps(title, ensure_ascii=False)} AND artist:{json.dumps(artist, ensure_ascii=False)}'
             rows = lookup(query, provider)
         except MusicError as exc:
-            error = exc
+            errors.append(exc)
             continue
         def named(name):
             return [row for row in rows if contains_name(row['title'], name) and contains_name(row['artists'], artist)]
@@ -536,8 +559,9 @@ def discover_album(title, artist, lookup):
                 catalogue_words(row['artists'])[:len(credit)] != credit,
                 not contains_name(row['title'].split('(')[0], title),
             ))]
-    if error:
-        raise error
+    if errors:
+        # Name every catalogue that failed: a second failure must not hide the first.
+        raise errors[0] if len(errors) == 1 else MusicError(' '.join(str(e) for e in errors))
     return []
 
 

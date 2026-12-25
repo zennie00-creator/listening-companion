@@ -1,6 +1,8 @@
 import json
 import unittest
-from unittest.mock import patch
+
+import requests
+from unittest.mock import Mock, patch
 
 from listening.music import discover_album, plan_searches, recording_options, work_recordings
 
@@ -132,6 +134,25 @@ class DiscoveryQualityTests(unittest.TestCase):
                     brainz_albums(q)
         self.assertEqual(get.call_count, 1)
         self.assertLessEqual(get.call_args.kwargs['timeout'], 5)
+
+    @patch('listening.music.time.sleep')
+    @patch('requests.get')
+    def test_a_busy_brainz_is_asked_once_more_at_its_allowed_pace(self, get, sleep):
+        from listening import music
+        busy, ready = Mock(status_code=503, headers={}), Mock(status_code=200, headers={})
+        ready.json.return_value = {'releases': []}
+        for seconds, replies, calls in ((30, [busy, ready], 2), (8, [busy], 1)):
+            get.reset_mock(); sleep.reset_mock()
+            get.side_effect = replies
+            busy.raise_for_status.side_effect = requests.HTTPError()
+            with self.subTest(seconds=seconds), music.discovery_budget(seconds) as events, patch('listening.music._brainz_last', 0.0):
+                if calls == 1:
+                    self.assertRaises(music.MusicError, music.brainz_albums, 'x')
+                else:
+                    self.assertEqual([], music.brainz_albums('x'))
+                    self.assertGreater(sleep.call_args_list[0].args[0] + sleep.call_args_list[-1].args[0], 1)
+            self.assertEqual(calls, get.call_count)
+            self.assertEqual(503, events[0]['status'])
 
     @patch('requests.get')
     def test_expired_budget_does_not_start_another_catalogue_request(self, get):

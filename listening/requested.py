@@ -59,6 +59,13 @@ def ambiguous_work(direction, genre=''):
     return ''
 
 
+def without_count(summary):
+    """The planner writes its summary before any album is looked up, so it cannot say how many there are."""
+    parts = re.split(r'(?<=[.!?])\s+', summary or '')
+    counted = r'(?<![가-힣\d])(?:\d+|한|두|세|네|다섯|여섯)\s*(?:가지|장|개|종|편|음반|앨범|녹음|연주)'
+    return ' '.join(part for part in parts if not re.search(counted, part))
+
+
 _YEAR = r'(?<!\d)(?:19|20)\d\d(?!\d)'
 _SESSION_WORD = r'녹음|실황|세션|연주|버전|판본|recording|recorded|session|live'
 _RELEASE_WORD = r'발매|출시|재발매|리마스터|remaster|release|reissue|edition|deluxe|\bmix\b'
