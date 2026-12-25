@@ -190,6 +190,12 @@ def credited(album, surnames):
     return any(re.search(rf'\b{name}\b', credits, re.I) for name in surnames)
 
 
+def names_nothing(album, work):
+    """No verified track, and the release title gives neither the composer nor the work."""
+    title = _clean(album.get('title'))
+    return not album.get('matchedTrack') and work[0] not in composers_named(title) and not _named_in(title, work)
+
+
 def another_composer(album, direction):
     """The request names composers and a numbered work that was not settled, and the album names only others.
     This holds for wordings that asked_work() does not read, so a wrong composer is never let through."""

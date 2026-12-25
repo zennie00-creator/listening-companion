@@ -31,6 +31,12 @@ def load_cases(code):
     return module
 
 
+# Synthetic listening history. 'personal' and 'wide-orchestral' are the same request.
+HISTORY = {'personal@large': ('personal', '대편성 총주·잔향·현악 선명도 선호', True),
+           'personal@chamber': ('personal', '실내악적 규모·친밀하고 부드러운 음악 선호', True),
+           'wide-orchestral@off': ('wide-orchestral', '대편성 총주·잔향·현악 선명도 선호', False)}
+FINAL = ('rach-one', 'jupiter-sound', 'mahler', 'karajan-nine', 'wide-orchestral@off', 'wide-jazz', 'trio', 'sound',
+         'personal@large', 'personal@chamber', 'ambiguous-ai', 'missing')
 PLAN = ('wide-orchestral', 'wide-jazz', 'trio', 'sound', 'karajan-nine', 'missing')
 PRICES = {'gpt-4.1-mini': (.40, 1.60), 'gpt-6-luna': (.10, .50)}  # USD per million tokens, 2026-12-25.
 IMAGE_TOKENS = 10000  # Reported so far: 1319 to 2431.
@@ -67,7 +73,8 @@ class Meter:
             raise CallLimit('The approved limit is reached')
         if self.effort and body['model'].startswith('gpt-6'):
             body['reasoning'] = {'effort': self.effort}
-        row = dict(model=body['model'], effort=self.effort if 'reasoning' in body else None, cost=ceiling, usage=None)
+        row = dict(model=body['model'], effort=self.effort if 'reasoning' in body else None, cost=ceiling, usage=None,
+                   history_sent=any(text in json.dumps(body['input'], ensure_ascii=False) for _, text, _ in HISTORY.values()))
         self.rows.append(row)
         self.save()
         started = time.monotonic()
@@ -112,6 +119,7 @@ if __name__ == '__main__':
     parser.add_argument('--dollars', type=float, default=.15)
     parser.add_argument('--repeat', type=int, default=1)
     parser.add_argument('--code', type=Path, default=HERE, help='checkout of the app to test')
+    parser.add_argument('--final', action='store_true', help='the twelve scenarios of the final check')
     parser.add_argument('--approved', action='store_true', help='the owner approved this cost')
     args = parser.parse_args()
     if not args.approved:
@@ -120,9 +128,13 @@ if __name__ == '__main__':
     meter = Meter(args.ledger, args.limit, args.dollars, args.effort)
     with patch.dict(os.environ, {'OPENAI_API_KEY': os.environ.get('OPENAI_API_KEY') or 'placeholder', 'OPENAI_MODEL': args.model}), \
             patch('requests.post', meter):
-        for attempt, name in [(i + 1, name) for i in range(args.repeat) for name in args.cases]:
+        for attempt, name in [(i + 1, name) for i in range(args.repeat) for name in (FINAL if args.final else args.cases)]:
             before = len(meter.rows)
-            result = qa.run(name, True)
-            print(json.dumps(dict(result, model=args.model, attempt=attempt, code=str(args.code), request=qa.CASES[name][0], calls=meter.rows[before:]),
+            if before >= args.limit:
+                print(f'Call limit reached before {name}, attempt {attempt}: not run', file=sys.stderr)
+                continue
+            case, history, enabled = HISTORY.get(name, (name, None, False))
+            result = dict(qa.run(case, True, history, enabled), case=name)
+            print(json.dumps(dict(result, model=args.model, attempt=attempt, code=str(args.code), request=qa.CASES[case][0], calls=meter.rows[before:]),
                              ensure_ascii=False), flush=True)
     print(json.dumps(dict(total_calls=len(meter.rows), dollars=round(meter.spent(), 5))), file=sys.stderr)

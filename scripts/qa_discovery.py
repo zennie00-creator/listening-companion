@@ -96,6 +96,9 @@ CASES['ambiguous-ai'] = ('슈만 2번 추천해줘.', '클래식', None)
 CASES['rach-concerto'] = ('라흐마니노프 피아노 협주곡 2번 추천해줘.', '클래식', None)
 CASES['rach-symphony'] = ('라흐마니노프 교향곡 2번 추천해줘.', '클래식', None)
 CASES['karajan-1962'] = ('카라얀이 1962년에 녹음한 베토벤 교향곡 9번을 찾아줘.', '클래식', None)
+# The final check of the wide recommendations. Live AI only.
+CASES['rach-one'] = ('라흐마니노프 1번 피아노 협주곡', '클래식', None)
+CASES['jupiter-sound'] = ('모차르트 주피터 교향곡, 오디오파일이 추천하는 녹음 좋은 음반', '클래식', None)
 
 
 def run(case, live, profile=None, personalized=False):

@@ -2,7 +2,7 @@
 import unittest
 
 from listening.requested import shares_disc
-from listening.verify import another_composer, asked_performers, asked_work, check_work, credited
+from listening.verify import another_composer, asked_performers, asked_work, check_work, credited, names_nothing
 
 RACH1, RACH2 = ('Rachmaninoff', 'Piano Concerto', 1), ('Rachmaninoff', 'Piano Concerto', 2)
 TCHAIKOVSKY1, JUPITER = ('Tchaikovsky', 'Piano Concerto', 1), ('Mozart', 'Symphony', 41)
@@ -54,6 +54,11 @@ class RequestTests(unittest.TestCase):
         self.assertFalse(another_composer(dict(title='Rachmaninov: Piano Concertos'), '라흐마니노프 1번이랑 2번 협주곡'))
         self.assertFalse(another_composer(tchaikovsky, '라흐마니노프 협주곡 같은 다른 곡'))
         self.assertFalse(another_composer(dict(title='Kind of Blue'), '라흐마니노프 1번이랑 2번 협주곡'))
+
+    def test_an_album_without_any_sign_of_the_work_is_not_a_doubtful_match(self):
+        self.assertTrue(names_nothing(dict(title='Kind of Blue'), RACH1))
+        self.assertFalse(names_nothing(dict(title='Rachmaninoff: Concertos'), RACH1))
+        self.assertFalse(names_nothing(dict(title='The Piano Concertos', matchedTrack='Piano Concerto No. 1: I. Vivace'), RACH1))
 
 
 class AlbumTests(unittest.TestCase):

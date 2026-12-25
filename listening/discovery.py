@@ -16,7 +16,7 @@ from .links import MusicError
 from .query import catalogue_english, composers_in
 from .requested import claims_session, named_work, only_names_work, recorded_span, requested_count, requested_years, supported_reason, undated_lead, without_count
 from .store import now
-from .verify import another_composer, asked_performers, asked_work, check_work, credited, title_of
+from .verify import another_composer, asked_performers, asked_work, check_work, credited, names_nothing, title_of
 
 _EDITION = re.compile(r'(?:\s+[(\[]?(?:(?:19|20)\d\d|remaster(?:ed)?)[)\]]?)+\s*$', re.I)
 _NUMBERED = re.compile(r'\b(?:symphony|(?:piano |violin |cello )?concerto|(?:piano |violin |cello )?sonata|string quartet)\s+no[.]?\s*\d+\b', re.I)
@@ -278,6 +278,8 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
         kept = []
         for album in found:
             holds = check_work(album, asked) if asked else 'other' if another_composer(album, request['direction']) else 'match'
+            if asked and holds == 'unknown' and names_nothing(album, asked):
+                holds = 'other'
             group = ensemble_verdict(album, ensemble, original.get('reason')) if ensemble else 'match'
             fault = ('another work' if holds == 'other' else 'another performer' if wanted and not credited(album, wanted)
                      else 'other ensemble' if group == 'mismatch' else '')
