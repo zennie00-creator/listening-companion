@@ -166,6 +166,11 @@ def find_recommendations(store, notes, api_key, model, request, more=False):
             discovery_event('finished')
 
 
+def named_plan(work):
+    return dict(summary='요청하신 작품의 녹음을 카탈로그에서 직접 찾았습니다. AI의 청취 제안은 없습니다.', scope='work_comparison',
+                searches=[dict(term=' '.join(work), artist='', reason='', basisIds=[], named=work)] * 3)
+
+
 def _find_recommendations(store, notes, api_key, model, request, more):
     if not api_key:
         raise MusicError('AI 키가 연결되지 않았습니다. 아래의 음반 직접 검색과 리뷰 음반 비교를 사용할 수 있습니다.')
@@ -195,8 +200,7 @@ def _find_recommendations(store, notes, api_key, model, request, more):
     if named:
         # The request already names an existing work, so look it up instead of passing the question on.
         discovery_event('needless question', work=' '.join(named))
-        plan = dict(summary='요청하신 작품의 녹음을 카탈로그에서 직접 찾았습니다. AI의 청취 제안은 없습니다.', scope='work_comparison',
-                    searches=[dict(term=' '.join(named), artist='', reason='', basisIds=[], named=named)] * 3)
+        plan = named_plan(named)
     if plan.get('clarification'):
         st.session_state['recommendations'] = dict(plan=plan, albums=[], errors=[], request=request,
                                                     round=round_index, seen=seen)
@@ -310,6 +314,13 @@ def _find_recommendations(store, notes, api_key, model, request, more):
             resolve(alternatives['searches'])
         except MusicError as error:
             errors.append(str(error))
+    work = named_work(request['direction'])
+    if not albums and work and not named and not guide and not wanted_years:
+        # None of the proposed performers could be verified; the work itself may still be listed.
+        discovery_event('named work looked up', work=' '.join(work))
+        resolve(named_plan(work)['searches'])
+        if albums:
+            plan = named_plan(work)
     if not albums and guide:
         albums = [dict(album, provider='Apple Music', country='US', userProvided=False) for album in guide.values()]
         plan = dict(plan, summary='요청에 언급된 작품을 수록한 참고 음반입니다. 발매본별 연주자와 감상 포인트를 비교해 보세요.')

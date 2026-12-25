@@ -28,6 +28,20 @@ def contains_name(text, name):
     return bool(phrase) and f' {phrase} ' in (' ' + ' '.join(catalogue_words(text)) + ' ')
 
 
+# Releases print these surnames in more than one Latin spelling.
+_SPELLINGS = (('rachmaninoff', 'rachmaninov', 'rachmaninow', 'rakhmaninov'), ('tchaikovsky', 'tchaikowsky', 'tschaikowsky', 'chaikovsky'),
+              ('prokofiev', 'prokofieff', 'prokofjew'), ('shostakovich', 'schostakowitsch', 'chostakovitch'),
+              ('mussorgsky', 'moussorgsky', 'musorgsky'), ('scriabin', 'skriabin', 'skrjabin'), ('stravinsky', 'strawinsky'),
+              ('handel', 'haendel'))
+
+
+def names_composer(text, composer):
+    words = catalogue_words(composer)
+    group = next((g for g in _SPELLINGS if set(g) & set(words)), ())
+    # A first name adds nothing once the surname is known: 'Sergey' has variants too.
+    return any(contains_name(text, name) for name in (group or (composer,)))
+
+
 def edition_keys(album):
     """Conservative aliases for a release or a movement with the same credits."""
     title = album.get('title') or ''
@@ -316,7 +330,7 @@ def work_recordings(term, artist, aliases, composer=''):
             album = apple_collection(row)
             if album:
                 # The search term is not composer evidence. Anthologies often omit it.
-                if composer and not any(contains_name(row.get(field) or '', composer)
+                if composer and not any(names_composer(row.get(field) or '', composer)
                                         for field in ('collectionName', 'trackName', 'composerName', 'artistName')):
                     continue
                 albums.setdefault(album['id'], dict(album, matchedTrack=title, matchedArtists=row['artistName']))
@@ -332,7 +346,7 @@ def catalogue_recordings(composer, title):
     for row in apple_search(f'{composer} {title}', 'song'):
         track, credit = row.get('trackName') or '', performer_key(row.get('artistName') or '')
         if (row.get('kind') != 'song' or not contains_name(track, title) or not credit or credit in credits
-                or not contains_name(row.get('collectionName') or '', composer)
+                or not names_composer(row.get('collectionName') or '', composer)
                 # An orchestral work by one player is an arrangement.
                 or not (re.search('Sonata|Quartet', title) or '|' in credit or ',' in row['artistName'])):
             continue
