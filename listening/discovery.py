@@ -8,19 +8,21 @@ import re
 from collections import Counter
 from . import music
 from .candidates import Candidate, local_group
+from .ensemble import ensemble_requested, ensemble_verdict
 from .experience import album_identity
 from .explanation import explain
-from .identity import catalogue_words, composer_key, edition_keys, performer_key, performer_parts, reference_work_keys, shared_edition, soloists, work_keys
+from .identity import catalogue_words, composer_key, edition_keys, performer_key, reference_work_keys, shared_edition, soloists, work_keys
 from .links import MusicError
 from .query import catalogue_english, composers_in
-from .requested import claims_session, named_work, only_names_work, recorded_span, requested_years, supported_reason, undated_lead, without_count
+from .requested import asked_performers, claims_session, named_work, only_names_work, recorded_span, requested_count, requested_years, supported_reason, undated_lead, without_count
 from .store import now
+from .verify import asked_work, check_work, title_of
 
 _EDITION = re.compile(r'(?:\s+[(\[]?(?:(?:19|20)\d\d|remaster(?:ed)?)[)\]]?)+\s*$', re.I)
 _NUMBERED = re.compile(r'\b(?:symphony|(?:piano |violin |cello )?concerto|(?:piano |violin |cello )?sonata|string quartet)\s+no[.]?\s*\d+\b', re.I)
-_ENSEMBLES = ((3, r'트리오|삼중주|\btrio\b'), (4, r'쿼텟|콰르텟|사중주|\bquart(?:et|ett|etto)\b|\bquatuor\b'),
-              (5, r'퀸텟|오중주|\bquintett?o?\b'))
-TARGET = 3  # Acceptance target, and the size of a precise comparison.
+TARGET = 3  # The least a catalogue failure may leave, and the size of a precise comparison.
+NORMAL = 6  # The usual aim of an open request or a named work: 6 to 9 verified albums.
+EACH = 3  # Cards in one direction, and doubtful candidates in one separate section.
 MAX_CALLS = 18  # Apple documents about 20 searches a minute for each address.
 REJECTIONS = {'excluded': 'excluded release', 'excluded version': 'same performance as an excluded release',
               'same edition': 'duplicate edition', 'session unknown': 'same credits, recording session unverified',
@@ -73,21 +75,9 @@ def _numbered_work(lead):
         lead.update(vague=True, reason='')
 
 
-def ensemble_requested(direction):
-    """(size, pattern) of the small group the request names, or None."""
-    return next(((size, pattern) for size, pattern in _ENSEMBLES if re.search(pattern, direction, re.I)), None)
-
-
-def substitutes_ensemble(lead, ensemble):
-    """The plan itself says that this lead is another formation."""
-    return bool(ensemble and re.search(ensemble[1], lead.get('reason') or '', re.I)
-                and re.search(r'대신|instead of', lead['reason'], re.I))
-
-
-def shows_ensemble(album, ensemble):
-    """Does catalogue text show the requested group? Its absence proves nothing."""
-    text = ' '.join(album.get(field) or '' for field in ('title', 'artists', 'matchedTrack', 'matchedArtists'))
-    return bool(re.search(ensemble[1], text, re.I)) or len(performer_parts(album.get('artists'))) == ensemble[0]
+def _proposals(plan):
+    """What the AI itself proposed. Later rounds send this back instead of any catalogue data."""
+    return [dict(term=s['term'], artist=s['artist']) for s in plan['searches'] if s['artist']]
 
 
 def lead_identity(search):
@@ -220,19 +210,21 @@ def by_direction(searches):
     return [searches[i] for i in sorted(rank, key=lambda i: (rank[i], i))]
 
 
-def possible_sessions(accepted, rejected, limit=TARGET):
-    """Fill a comparison with releases that may be another session, one for each track
-    release year. That year does not prove a session, so callers must label these."""
-    extra = []
+def possible_sessions(accepted, rejected):
+    """Releases by performers already shown, whose session the catalogue does not settle.
+    Nothing here says that they differ, a release year least of all, so they are kept
+    apart from the confirmed recordings and never counted with them."""
+    extra = {}
     for entry, reason in rejected:
-        year = entry['album'].get('trackReleaseYear')
-        if reason != 'session unknown' or not year or len(accepted) + len(extra) >= limit:
-            continue
-        keys = edition_keys(entry['album'])
-        related = [o for o in accepted + extra if shared_edition(keys, edition_keys(o['album']))]
-        if all(o['album'].get('trackReleaseYear') not in ('', None, year) for o in related):
-            extra.append(entry)
-    return extra
+        if reason == 'session unknown':
+            extra.setdefault(entry['album']['id'], entry)
+    shown = {entry['album']['id'] for entry in accepted}
+    return [entry for ident, entry in extra.items() if ident not in shown][:EACH]
+
+
+def credited(album, surnames):
+    words = set(catalogue_words(f"{album.get('artists') or ''} {album.get('matchedArtists') or ''}"))
+    return bool(words & surnames)
 
 
 def _finish(card, origin):
@@ -253,19 +245,43 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
     audio = music.sound_requested(request['direction'], request['goals'])
     orchestral = any(word in music.normalize(request['direction'] + ' ' + request['genre'])
                      for word in ('관현악', '대편성', 'orchestra'))
-    work = None if guide else named_work(request['direction'])
+    asked = asked_work(request['direction'])
+    work = title_of(asked) if asked else None if guide else named_work(request['direction'])
+    # Only a request for a work can be checked against a performer; elsewhere a name may just set the mood.
+    wanted = asked_performers(request['direction']) - set(catalogue_words(work[0])) if work else set()
     performers = [music.normalize(s['artist']) for s in plan['searches'] if s['artist']]
     # The request names a work but no particular recording of it: any performance may be shown.
-    open_work = bool(work and not broad and not requested_years(request['direction']) and not claims_session(request['direction'])
+    open_work = bool(work and not broad and not wanted and not requested_years(request['direction']) and not claims_session(request['direction'])
                      # The planner sometimes labels a request that names only the work as an album or performer search.
                      and (only_names_work(request['direction']) or plan.get('scope') not in ('exact_album', 'artist_focus')
                           and not (len(performers) > 1 and len(set(performers)) == 1)))
-    limit = music.WIDE if broad or open_work else TARGET
-    accepted, shortage = [], ['plan time'] if plan.get('partial') else []
+    count = requested_count(request['direction'])
+    limit = min(count or music.WIDE, music.WIDE) if count or broad or open_work else TARGET
+    normal = min(NORMAL, limit)
+    accepted, aside, shortage = [], [], ['plan time'] if plan.get('partial') else []
     ensemble = ensemble_requested(request['direction'])
     wanted_years = requested_years(request['direction'])
     dated_request = bool(wanted_years) or claims_session(request['direction'])
     searched, refused = set(), []
+
+    def sift(found, original, lead, search):
+        """Compare each album with the request itself. Doubtful ones wait in 'aside'; wrong ones are dropped."""
+        kept = []
+        for album in found:
+            holds = check_work(album, asked) if asked else 'match'
+            group = ensemble_verdict(album, ensemble, original.get('reason')) if ensemble else 'match'
+            fault = ('another work' if holds == 'other' else 'another performer' if wanted and not credited(album, wanted)
+                     else 'other ensemble' if group == 'mismatch' else '')
+            if fault:
+                shortage.append(fault)
+                music.discovery_event(fault, id=album_identity(album['id']))
+            elif 'unknown' in (holds, group):
+                flags = {'workUnconfirmed': holds == 'unknown', 'ensembleUnconfirmed': group == 'unknown'}
+                music.discovery_event('request not confirmed', id=album_identity(album['id']), work=holds, ensemble=group)
+                aside.append(dict(album=dict(album, **{k: v for k, v in flags.items() if v}), lead=lead, search=search))
+            else:
+                kept.append(album)
+        return kept
 
     def resolve(searches, again=False):
         nonlocal accepted, rejected
@@ -291,7 +307,10 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
                 shortage.append('lead rejects itself')
                 music.discovery_event('lead rejects itself', term=search['term'], artist=search['artist'])
                 continue
-            if broad and substitutes_ensemble(search, ensemble):
+            if broad and search.get('direction') and sum(e['search'].get('direction') == search['direction'] for e in accepted) >= EACH:
+                music.discovery_event('direction is full', direction=search['direction'])
+                continue
+            if ensemble and ensemble_verdict({}, ensemble, search.get('reason')) == 'mismatch':
                 shortage.append('other ensemble')
                 music.discovery_event('other ensemble', term=search['term'], artist=search['artist'])
                 continue
@@ -330,6 +349,7 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
             for album in other:
                 music.discovery_event('other recording year', id=album_identity(album['id']), year=album['recordedYear'])
             found = [album for album in found if album not in other]
+            found = sift(found, original, lead, search)
             if open_work and shown_before:
                 # Another release of a performance already on screen is not another candidate.
                 repeats = [album for album in found if any(music.same_performers(album, a) for a in shown_before)]
@@ -341,7 +361,7 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
                 spans = {album['id']: recorded_span(album) for album in found}
                 found.sort(key=lambda album: not (spans[album['id']] and any(
                     spans[album['id']][0] <= int(year) <= spans[album['id']][1] for year in wanted_years)))
-            if not found:
+            if not found and not any(entry['lead'] is lead for entry in aside):
                 shortage.append('no catalogue match' if lead['artist'] else 'unresolved credit')
             before = len(accepted)
             if 'named' in search:
@@ -373,8 +393,9 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
             music.discovery_event('asking refused leads again', count=len(waiting))
             resolve(waiting, again=True)
 
+    proposed = previous.get('proposed', []) + _proposals(plan) if more else _proposals(plan)
     resolve_twice(plan['searches'])
-    wants_more = ((broad and len(accepted) < TARGET)
+    wants_more = ((broad and len(accepted) < normal)
                   or (len(accepted) < 2 and not any(s.get('workAliases') for s in plan['searches'])))
     if wants_more and not guide and not any('named' in s for s in plan['searches']) and music.remaining_discovery_time() >= 16:
         tried = ', '.join(s['artist'] + ' / ' + s['term'] for s in plan['searches'])
@@ -385,7 +406,8 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
         try:
             music.discovery_event('supplemental plan requested')
             alternatives = music.plan_searches(api_key, model, direction, request['genre'], request['goals'], history,
-                                          round_index=round_index + 1, exclude=seen)
+                                                round_index=round_index + 1, exclude=seen, proposed=proposed)
+            proposed += _proposals(alternatives)
             resolve_twice(alternatives['searches'])
         except MusicError as error:
             errors.append(str(error))
@@ -394,10 +416,10 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
         music.discovery_event('supplemental plan skipped', reason='less than 16 seconds remaining')
     if work and not wanted_years and (not accepted or open_work and len(accepted) < limit) and not any('named' in s for s in plan['searches']):
         # Too few of the proposed performers could be verified; the catalogue may list more recordings of the work.
-        proposed = len(accepted)
+        from_plan = len(accepted)
         music.discovery_event('named work looked up', work=' '.join(work))
         resolve_twice([dict(term=' '.join(work), artist='', reason='', basisIds=[], named=work)])
-        if accepted and not proposed:
+        if accepted and not from_plan:
             broad, plan = False, dict(plan, scope='work_comparison', summary='AI가 제안한 음반을 확인하지 못해 같은 작품의 녹음을 카탈로그에서 직접 찾았습니다. '
                                       '요청에 적은 연주자나 다른 조건과 맞는지는 확인하지 않았습니다.')
 
@@ -416,20 +438,26 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
             shortage.append('release credits')
     albums, distinct = [], len(accepted)
     extra = [] if broad or open_work else possible_sessions(accepted, rejected)
-    accepted = accepted + extra
+    # Doubtful albums pass the same checks against repeats, but never take a confirmed place.
+    unsure = []
+    for entry in aside:
+        if len(unsure) < EACH and not _verdict(entry, aside, accepted + extra + unsure, broad, excluded_ids, excluded_keys, open_work):
+            unsure.append(entry)
+    if broad:
+        unsure = complete_credits(unsure)[0]
+    accepted = accepted + extra + unsure
     for index, entry in enumerate(accepted):
-        if index >= distinct:
+        if distinct <= index < distinct + len(extra):
             entry = dict(entry, album=dict(entry['album'], sessionUnconfirmed=True))
         album = dict(entry['album'] | guide.get(entry['album']['id'], {}), basisIds=entry['search']['basisIds'])
         card = explain(album, supported_reason(entry['search']['reason'], album), audio, orchestral)
-        if ensemble and not shows_ensemble(album, ensemble):
-            card['ensembleUnconfirmed'] = True
-        if broad and entry['search'].get('direction'):
+        if index >= distinct:
+            card['direction'] = 'session' if index < distinct + len(extra) else 'unsure'
+        elif broad and entry['search'].get('direction'):
             card['direction'] = entry['search']['direction']
         elif album.get('lookedUp') or open_work:
             card['direction'] = 'other' if album.get('lookedUp') else 'pick'
         albums.append(_finish(card, entry['album']['catalogueOrigin']))
-    albums.sort(key=lambda card: bool(card.get('ensembleUnconfirmed')))
     if not albums and guide:
         for album in guide.values():
             year, basis = music.session_year(album)
@@ -437,7 +465,7 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
                         recordedYear=year, recordedBasis=basis)
             albums.append(_finish(card, 'reference'))
         plan = dict(plan, summary='요청에 언급된 작품을 수록한 참고 음반입니다. 발매본별 연주자와 감상 포인트를 비교해 보세요.')
-    if len(albums) < TARGET and not guide and audio:
+    if distinct < TARGET and not guide and audio:
         # When the live catalogue fails, provide dated editorial references only
         # for a compatible broad orchestral request. No additional network/API
         # call or manufactured claim; preserve all heard/seen exclusions.
@@ -450,7 +478,7 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
         # small, so a repeated composition is still better labelled than hidden.
         refs.sort(key=lambda c: bool(reference_work_keys(c['referenceWork']) & works))
         for candidate in refs:
-            if len(albums) >= TARGET:
+            if len(albums) - len(extra) - len(unsure) >= min(TARGET, limit):
                 break
             ident, credit = album_identity(candidate['id']), performer_key(candidate['artists'])
             if (ident in excluded_ids or shared_edition(edition_keys(candidate), taken) or credit in credits
@@ -463,8 +491,11 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
             plan = dict(plan, summary=('실시간 검색 후보와 기존 검증 자료의 참고 음반을 함께 표시합니다.' if live else
                                       '실시간 검색에서 확인한 음반이 없어 기존 검증 자료의 참고 음반을 표시합니다.'))
 
-    albums = albums[:limit]
-    plan = dict(plan, summary=without_count(plan.get('summary')) or (f'카탈로그에서 확인한 음반 {len(albums)}장입니다.' if albums else '요청에 맞는 음반을 찾아봤습니다.'))
+    doubtful = [a for a in albums if a.get('direction') in ('session', 'unsure')]
+    albums = [a for a in albums if a not in doubtful][:limit]
+    confirmed = len(albums)
+    albums += doubtful
+    plan = dict(plan, summary=without_count(plan.get('summary')) or (f'카탈로그에서 확인한 음반 {confirmed}장입니다.' if confirmed else '요청에 맞는 음반을 찾아봤습니다.'))
     for album in albums:
         if dated_request and not album.get('recordedYear'):
             album['sessionAsked'] = True
@@ -475,12 +506,13 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
     # Several leads can return the same release. Count each release once.
     reasons = Counter(reason for _, reason in {(entry['album']['id'], reason) for entry, reason in rejected
                                                if entry['album']['id'] not in shown})
-    diagnostics = dict(target=TARGET, limit=limit, open_work=open_work, calls=music.catalogue_calls(), live=origins['live'],
+    diagnostics = dict(target=normal, limit=limit, open_work=open_work, confirmed=confirmed, unconfirmed_request=len(unsure), calls=music.catalogue_calls(), live=origins['live'],
                        unconfirmed_sessions=len(extra), reference=origins['reference'], verified=len(pool),
-                       rejected=dict(reasons), shortage=sorted(set(shortage)) if origins['live'] < limit else [])
+                       rejected=dict(reasons), shortage=sorted(set(shortage)) if confirmed < limit else [])
     music.discovery_event('selection', **diagnostics)
     return {'plan': plan, 'albums': albums, 'errors': list(dict.fromkeys(errors)),
             'local': local_group(albums, local), 'personalized': bool(history), 'request': request, 'round': round_index, 'diagnostics': diagnostics,
             'seenEditions': sorted(prior_keys.union(*(edition_keys(a) for a in albums))),
+            'proposed': proposed[-60:],
             'shown': shown_before + [{k: a.get(k) for k in ('artists', 'matchedArtists', 'provider')} for a in albums],
             'seen': (seen + [album_identity(a['id']) for a in albums])[-200:]}

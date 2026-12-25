@@ -1,6 +1,9 @@
 """What the request itself settles: which work it names and which recording period."""
 import re
 
+from .query import PERFORMERS, performers_in
+from .verify import asked_work, composers_named, without_work
+
 _FORM = re.compile(r'교향곡|심포니|협주곡|콘체르토|소나타|사중주|삼중주|오중주|콰르텟|트리오|모음곡|랩소디|광시곡|발라드|스케르초|녹턴|야상곡|'
                    r'에튀드|연습곡|전주곡|왈츠|미사|서곡|작품\s*번호|symphon|concerto|sonata|quartet|trio|quintet|suite|rhapsod|ballade|scherzo|'
                    r'nocturne|prelude|waltz|\bop\b|\bk\s*\.?\s*\d|bwv', re.I)
@@ -67,16 +70,12 @@ def ambiguous_work(direction, genre=''):
 
 
 def only_names_work(direction):
-    """The request asks for one of the works above and nothing else: no performer, album, period or sound.
+    """The request asks for one numbered work and nothing else: no performer, album, period or sound.
     The planner may still label it as an album or performer search."""
-    work = named_work(direction)
+    work = asked_work(direction)
     if not work:
         return False
-    composer, numbers = _SHARED[_LATIN.index(work[0])]
-    form, number = work[1].rsplit(' No. ', 1)
-    korean = next(name for name, english in _ENGLISH.items() if english == form)
-    rest = re.sub(composer, ' ', direction, flags=re.I)
-    rest = re.sub(rf'{korean.replace(" ", chr(92) + "s*")}|{form}|(?:제\s*)?{number}\s*번|(?:no\.?\s*|#\s*)?(?<!\d){number}(?!\d)', ' ', rest, flags=re.I)
+    rest = without_work(direction, work)
     rest = re.sub(r'추천\s*(?:해|부탁)?\s*(?:줘|주세요|드려요|드립니다|합니다|할게요)?(?:요)?|찾아\s*(?:줘|주세요)(?:요)?|(?:듣고|들어\s*보고)\s*(?:싶어|싶습니다|싶은)(?:요)?|'
                   r'들려\s*(?:줘|주세요)(?:요)?|(?:음반|앨범|명반|녹음|연주|음악|곡)(?:들)?|좋은|다른|여러|(?:좀|의|을|를|은|는|이|가|로|으로)(?![가-힣])|'
                   r'\b(?:please|recommend|recordings?|albums?|of|the|a|by|find|me|some|good)\b', ' ', rest, flags=re.I)
@@ -85,10 +84,32 @@ def only_names_work(direction):
 
 def shares_disc(title, work):
     """The release title names music besides the requested work."""
-    composer = _SHARED[_LATIN.index(work[0])][0]
-    others = [name for name, _ in _SHARED if name != composer and re.search(name, title or '', re.I)]
+    others = composers_named(title) - {work[0]}
     forms = re.findall(r'concert[oi]|symphon(?:y|ies|ic)|sonata|quartet|rhapsod|variations|dances|preludes?|études?|etudes?|vocalise', title or '', re.I)
     return bool(others or len(forms) > 1 or re.search(r'\bnos\.?\s*\d|\bno\.?\s*\d+\s*(?:[-–&,]|and)\s*\d', title or '', re.I))
+
+
+_COUNTS = {'한': 1, '두': 2, '세': 3, '네': 4, '다섯': 5, '여섯': 6, '일곱': 7, '여덟': 8, '아홉': 9}
+
+
+def requested_count(direction):
+    """How many albums the request asks for ('녹음 3개', '두 장만'), or None."""
+    match = re.search(r'(?:음반|앨범|녹음|연주|버전|판본|후보|추천)\s*(?:을|를)?\s*([1-9]|[한두세네]|다섯|여섯|일곱|여덟|아홉)\s*(?:개|장|가지)(?![가-힣]*\s*(?:장르|분위기))|'
+                      r'(?<![제\d가-힣])([1-9]|[한두세네]|다섯|여섯|일곱|여덟|아홉)\s*(?:장(?!르)|(?:개|가지)의?\s*(?:음반|앨범|녹음|연주|버전|판본|후보))', direction or '')
+    return (_COUNTS.get(match[1] or match[2]) or int(match[1] or match[2])) if match else None
+
+
+_NOT_ASKED = r'말고|제외|빼고|외에|이외|대신|아닌|처럼|같은|비슷|좋아하|즐겨|들었|들어\s*봤|except|other than|besides|instead of|\blike\b'
+
+
+def asked_performers(direction):
+    """Surnames of the performers whose recording of a work is requested.
+    Empty when the text excludes, compares or only mentions somebody."""
+    if re.search(_NOT_ASKED, direction or '', re.I):
+        return set()
+    words = set(re.findall(r"[^\W\d_]+", (direction or '').lower()))
+    latin = {name.split()[-1].lower() for name in PERFORMERS.values() if not re.search('Phil|Orch', name)}
+    return performers_in(direction) | (latin & words)
 
 
 def without_count(summary):

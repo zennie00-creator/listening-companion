@@ -45,7 +45,7 @@ class RealPlanTests(unittest.TestCase):
                 album(4, 'Nine in Vienna', 'Karajan & Philharmonia', track, trackReleaseYear='1955')]
         lead = search('Karajan', 'Nine', composer='Beethoven', workAliases=['Symphony No. 9'])
         result, _ = run([lead], 'work_comparison', found={'Karajan': rows})
-        self.assertEqual([('Nine', None), ('Nine in Vienna', None), ('Nine digital', True)],
+        self.assertEqual([('Nine', None), ('Nine in Vienna', None), ('Nine again', True), ('Nine digital', True)],
                          [(a['title'], a.get('sessionUnconfirmed')) for a in result['albums']])
         self.assertEqual(1, len(run([lead], 'exact_album', found={'Karajan': rows[:1]})[0]['albums']))
 
@@ -57,19 +57,23 @@ class RealPlanTests(unittest.TestCase):
                       matchedArtists='Karajan, BPO, Anna Tomowa-Sintow & Wiener Singverein')]
         lead = search('Karajan', 'Nine', composer='Beethoven', workAliases=['Symphony No. 9'])
         result, _ = run([lead], 'work_comparison', found={'Karajan': rows})
-        self.assertEqual([('Nine', None), ('Other', True)], [(a['title'], a.get('sessionUnconfirmed')) for a in result['albums']])
+        self.assertEqual([('Nine', None), ('Box', True), ('Other', True)], [(a['title'], a.get('sessionUnconfirmed')) for a in result['albums']])
         self.assertFalse(shared_edition(edition_keys(rows[0]), edition_keys(album(4, 'V', 'Karajan & Philharmonia', 'Symphony No. 9: I'))))
 
     def test_requested_ensemble(self):
         found = {'Keith Jarrett': [album(1, 'The Köln Concert', 'Keith Jarrett')],
                  'Oscar Peterson Trio': [album(2, 'We Get Requests', 'Oscar Peterson Trio')],
-                 'Art Tatum': [album(3, 'Piano Starts Here', 'Art Tatum')]}
+                 'Art Tatum': [album(3, 'Piano Starts Here', 'Art Tatum')],
+                 'Bill Evans': [album(4, 'Waltz for Debby', 'Bill Evans')]}
         leads = [search('Keith Jarrett', 'The Köln Concert'),
                  search('Oscar Peterson Trio', 'We Get Requests', reason='베이스 솔로를 들어 보세요.'),
-                 search('Art Tatum', 'Piano Starts Here', reason='트리오 대신 솔로 피아노로 즐겨 보세요.')]
+                 search('Art Tatum', 'Piano Starts Here', reason='트리오 대신 솔로 피아노로 즐겨 보세요.'),
+                 search('Bill Evans', 'Waltz for Debby')]
         result, _ = run(leads, 'discovery', direction='늦은 밤에 피아노 트리오를 듣고 싶어', found=found, remaining=5)
-        self.assertEqual([('We Get Requests', None), ('The Köln Concert', True)],
-                         [(a['title'], a.get('ensembleUnconfirmed')) for a in result['albums']])
+        # A solo album is no answer to a trio request. A leader's name alone settles nothing, so that one is not counted.
+        self.assertEqual([('We Get Requests', None, None), ('Waltz for Debby', True, 'unsure')],
+                         [(a['title'], a.get('ensembleUnconfirmed'), a.get('direction')) for a in result['albums']])
+        self.assertEqual((1, 1), (result['diagnostics']['confirmed'], result['diagnostics']['unconfirmed_request']))
         plain, _ = run(leads[:1], 'discovery', direction='늦은 밤 재즈', found=found, remaining=5)
         self.assertNotIn('ensembleUnconfirmed', plain['albums'][0])
 
@@ -88,7 +92,8 @@ class RealPlanTests(unittest.TestCase):
             return [album(len(asked), title, artist)]
         request = dict(direction='재즈', genre='재즈', goals=[], include_heard=True)
         from listening.discovery import select_recordings
-        with music.discovery_budget(), patch.object(music, 'discover_album', side_effect=refuse_once):
+        with music.discovery_budget(), patch.object(music, 'discover_album', side_effect=refuse_once), \
+                patch.object(music, 'remaining_discovery_time', return_value=15):
             result = select_recordings(dict(scope='discovery', summary='', searches=[search('X Trio', 'A'), search('Y', 'B'), search('Z', 'C')]),
                                        request, [], [], {}, False, [], 0, [], '', '', lambda note: {})
         self.assertEqual(['A', 'B', 'C', 'A'], asked)

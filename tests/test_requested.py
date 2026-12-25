@@ -79,9 +79,8 @@ class RecordingYearTests(unittest.TestCase):
 
     def test_a_request_that_names_only_the_work(self):
         for text in ('라흐마니노프 피아노 협주곡 2번', '라흐마니노프 2번 피아노 협주곡 추천해줘', '라흐마니노프의 피아노 협주곡 제2번 음반을 추천해 주세요.',
-                     '베토벤 교향곡 5번 듣고 싶어요', 'Rachmaninoff Piano Concerto No. 2', '차이코프스키 바이올린 협주곡 1번'):
-            self.assertEqual(bool(named_work(text)), only_names_work(text), text)
-        self.assertTrue(only_names_work('라흐마니노프 피아노 협주곡 2번'))
+                     '베토벤 교향곡 5번 듣고 싶어요', 'Rachmaninoff Piano Concerto No. 2', '말러 교향곡 2번 부활', '모차르트 주피터 추천'):
+            self.assertTrue(only_names_work(text), text)
         for text in ('리히터의 라흐마니노프 피아노 협주곡 2번', '라흐마니노프 피아노 협주곡 2번 1959년 녹음', '라흐마니노프 피아노 협주곡 2번 Zimerman',
                      '라흐마니노프 피아노 협주곡 2번과 3번', '느린 라흐마니노프 피아노 협주곡 2번', '라흐마니노프'):
             self.assertFalse(only_names_work(text), text)

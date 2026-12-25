@@ -20,9 +20,13 @@ class UITests(unittest.TestCase):
         self.url = 'sqlite:///' + str(Path(self.folder.name) / 'ui.sqlite3')
         self.env = patch.dict(os.environ, {'LC_DEPLOYMENT_MODE': 'local', 'DATABASE_URL': self.url, 'OPENAI_API_KEY': '', 'STORAGE_BACKEND': 'postgres'})
         self.env.start()
+        # A named work is also looked up in the live catalogue; these tests never leave the machine.
+        self.songs = patch('listening.music.apple_search', return_value=[])
+        self.songs.start()
         self.path = str(Path(__file__).resolve().parents[1] / 'streamlit_app.py')
 
     def tearDown(self):
+        self.songs.stop()
         self.env.stop()
         self.folder.cleanup()
 
@@ -47,10 +51,9 @@ class UITests(unittest.TestCase):
         self.assertEqual((payload['direction'], payload['genre'], payload['goals']), (direction, '', []))
         self.assertTrue(payload['notes'])
         self.assertEqual(len(options), 3)
-        titles = [w.value for w in at.subheader]
+        self.assertEqual([w.value for w in at.subheader].count('Mozart: Symphony No. 41'), 3)
         for recording in options:
-            self.assertIn(recording['title'], titles)
-            self.assertTrue(any(recording['matchedTrack'] in w.value for w in at.caption))
+            self.assertTrue(any(w.value.startswith('음반 · ' + recording['title']) for w in at.caption))
         self.assertTrue(any('BBC Music Magazine Awards' in w.value for w in at.markdown))
         self.assertEqual(len([w for w in at.button if w.label == '이 음반으로 감상 남기기']), 3)
         self.assertFalse(any('맞는 음반을 확인하지 못' in w.value for w in at.info))
@@ -75,8 +78,7 @@ class UITests(unittest.TestCase):
         def reply(status, text=json.dumps(plan)):  # Streamed: a cut-off plan with no complete search.
             return iter(['data: '.encode() + json.dumps(event).encode() for event in (
                 {'type': 'response.output_text.delta', 'delta': text}, {'type': 'response.' + status})])
-        with patch.dict(os.environ, {'OPENAI_API_KEY': 'unit-test'}), patch('requests.post') as post, \
-                patch('listening.music.catalogue_get', side_effect=AssertionError('no catalogue call expected')):
+        with patch.dict(os.environ, {'OPENAI_API_KEY': 'unit-test'}), patch('requests.post') as post:
             post.return_value.ok = True
             post.return_value.__enter__.return_value = post.return_value
             post.return_value.iter_lines.side_effect = [reply('incomplete', '{"searches": [{"term": "Moz'), reply('completed')]

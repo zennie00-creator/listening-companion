@@ -98,9 +98,9 @@ class SelectionTests(unittest.TestCase):
                 album(3, 'Nine (Recorded 1977)', 'Karajan & BPO', track)]
         leads = [search('Karajan', 'Nine', composer='Beethoven', workAliases=['Symphony No. 9']) for _ in range(3)]
         result, trace = run(leads, 'artist_focus', found={'Karajan': rows})
-        self.assertEqual([a['recordedYear'] for a in result['albums']], ['1962', '1977'])
-        self.assertEqual([a['metadata']['session_basis'] for a in result['albums']], ['catalogue text'] * 2)
-        self.assertGreaterEqual(result['diagnostics']['rejected']['session unknown'], 1)
+        self.assertEqual([(a['recordedYear'], a.get('direction')) for a in result['albums']], [('1962', None), ('1977', None), ('', 'session')])
+        self.assertEqual((2, 1), (result['diagnostics']['confirmed'], result['diagnostics']['unconfirmed_sessions']))
+        self.assertEqual([a['metadata']['session_basis'] for a in result['albums']][:2], ['catalogue text'] * 2)
         self.assertTrue(any('session unverified' in e.get('reason', '') for e in trace))
 
     def test_possible_sessions_are_labelled_and_never_counted(self):
@@ -110,10 +110,10 @@ class SelectionTests(unittest.TestCase):
         rows = [dict(row, title=f'Nine {row["id"]}') for row in rows]
         lead = search('Karajan', 'Nine', composer='Beethoven', workAliases=['Symphony No. 9'])
         result, _ = run([lead, dict(lead)], 'artist_focus', found={'Karajan': rows})
-        self.assertEqual([(a['trackReleaseYear'], bool(a.get('sessionUnconfirmed'))) for a in result['albums']],
-                         [('1984', False), ('1977', True), ('1963', True)])
-        self.assertEqual(result['diagnostics']['unconfirmed_sessions'], 2)
-        self.assertEqual(result['diagnostics']['rejected'], {'session unknown': 1})
+        # A release year neither adds a candidate nor hides one: 1984 stands beside 1984.
+        self.assertEqual([(a['trackReleaseYear'], a.get('direction')) for a in result['albums']],
+                         [('1984', None), ('1984', 'session'), ('1977', 'session'), ('1963', 'session')])
+        self.assertEqual((1, 3), (result['diagnostics']['confirmed'], result['diagnostics']['unconfirmed_sessions']))
         self.assertFalse(any(a['metadata']['session'] for a in result['albums']))
         note = dict(id='n', albumId=rows[0]['id'], album=rows[0])
         result, _ = run([lead], 'artist_focus', found={'Karajan': rows}, notes=[note], include_heard=False)
