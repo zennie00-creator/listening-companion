@@ -149,3 +149,13 @@ test('arguments keep the earlier query and zone order', () => {
   assert.equal(parse(['Mahler']).zone, undefined);
   for (const bad of [[], ['a', 'b', 'c'], ['a', '--path', 'play'], ['a', '--albums', '9']]) assert.throws(() => parse(bad));
 });
+
+test('a best match shown as a category has its title hidden, and repeated display rows are counted', async () => {
+  const results = () => [list('Private Album', [album('Private Album', 'Someone')]),
+    list('Albums', [album('Same', 'Artist'), album('Same', 'Artist'), album('Other', 'Artist')])];
+  const {rows, summary} = await run(fakeCore({results}));
+  assert.deepEqual(summary[0].categories.map(c => [c.title, c.usable, c.distinct_display]),
+    [['(제목 가림)', 1, 1], ['Albums', 3, 2]]);
+  assert.equal(JSON.stringify(summary).includes('Private'), false);
+  assert.ok(JSON.stringify(rows).includes('Private Album')); // the local capture keeps it
+});

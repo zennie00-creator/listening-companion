@@ -7,7 +7,9 @@ const PAGE = 50;
 const MAX_ITEMS = 200;
 const SEARCH_LABEL = /search|검색/i;
 const SETTINGS_LABEL = /settings|설정/i;
-const ALBUM_LABEL = /album|앨범/i;
+const ALBUM_LABEL = /^(albums|앨범)$/i;
+// Roon also lists its best match as a category, so only known labels may appear in the summary.
+const CATEGORY_LABEL = /^(artists|albums|tracks|works|composers|performers|playlists|genres|labels|tags|internet radio|아티스트|앨범|트랙|작품|작곡가|재생목록|장르)$/i;
 
 // Every request goes through here. No zone is ever sent to Browse: Roon requires
 // zone_or_output_id for playback, so leaving it out is a second guard next to openable().
@@ -70,7 +72,7 @@ async function readResults(session, page, {query, path, albums, show}) {
   if (page.status !== 'list') return report;
   show({query, path, list: page.list, items: page.items});
   for (const category of page.items.filter(openable)) {
-    const row = {title: category.title};
+    const row = {title: CATEGORY_LABEL.test(category.title) ? category.title : '(제목 가림)'};
     report.categories.push(row);
     try {
       const opened = await session.go({item_key: category.item_key});
@@ -80,6 +82,7 @@ async function readResults(session, page, {query, path, albums, show}) {
         const usable = opened.items.filter(item => item.item_key && item.hint !== 'header');
         show({query, path: trail, list: opened.list, items: opened.items});
         Object.assign(row, {total: opened.list.count, loaded: opened.items.length, usable: usable.length,
+          distinct_display: new Set(usable.map(item => JSON.stringify([item.title, item.subtitle]))).size,
           with_subtitle: usable.filter(item => item.subtitle).length,
           with_image: usable.filter(item => item.image_key).length,
           fields: [...new Set(usable.flatMap(Object.keys))].sort()});
