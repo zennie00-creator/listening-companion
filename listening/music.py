@@ -461,7 +461,8 @@ def without_year(title, artist):
 
 def rejects_itself(reason):
     """The model proposed an album and wrote that it does not meet the request."""
-    return bool(re.search(r'(?:조건|요청|편성)\S*\s*(?:\S+\s){0,3}?(?:맞지 않|부합하지 않|벗어나|아니(?:므로|라서|지만|어서))', reason or ''))
+    return bool(re.search(r'(?:조건|요청|편성)\S*\s*(?:\S+\s){0,3}?(?:맞지 않|부합하지 않|벗어나|아니(?:므로|라서|지만|어서))'
+                          r'|맞지 않아 제외|제외(?:했|합니다|하였)', reason or ''))
 
 
 def supported_reason(reason, album):

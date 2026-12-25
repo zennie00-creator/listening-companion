@@ -60,10 +60,12 @@ class LeadTests(unittest.TestCase):
         self.assertEqual('', music.without_year('Blue Train', 'John Coltrane'))
 
     def test_a_lead_that_rejects_itself_is_recognised(self):
-        for reason in ('피아노 트리오 편성은 아니므로 이 요청의 조건에는 맞지 않습니다.', '요청하신 편성에 맞지 않습니다.'):
+        for reason in ('피아노 트리오 편성은 아니므로 이 요청의 조건에는 맞지 않습니다.', '요청하신 편성에 맞지 않습니다.',
+                       '독주 피아노 대신 트리오의 상호작용을 원하신다면 맞지 않아 제외했습니다.'):
             self.assertTrue(music.rejects_itself(reason), reason)
         for reason in ('', None, '지나치게 격렬하지 않은 트리오입니다.', '요청하신 분위기에 맞는 차분한 연주입니다.',
-                       '밤의 분위기를 해치지 않는 차분한 선택입니다.', '화려하지 않지만 요청에 잘 맞습니다.'):
+                       '밤의 분위기를 해치지 않는 차분한 선택입니다.', '화려하지 않지만 요청에 잘 맞습니다.',
+                       '1악장을 제외하면 느린 곡이 많습니다.'):
             self.assertFalse(music.rejects_itself(reason), reason)
 
     def test_an_explanation_cannot_date_a_recording_that_the_release_does_not(self):
