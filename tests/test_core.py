@@ -107,6 +107,8 @@ class CoreTests(unittest.TestCase):
     def test_links_validate_hosts_and_album_paths(self):
         self.assertEqual(manual_album('https://music.apple.com/kr/album/title/123456?i=999', '음반', '연주자')['url'], 'https://music.apple.com/kr/album/123456')
         self.assertEqual(manual_album('https://listen.tidal.com/album/123', '음반', '연주자')['url'], 'https://tidal.com/browse/album/123')
+        for path in ('album/mahler-symphony-no-2/123', 'album/123/u', 'browse/album/123'):
+            self.assertEqual(manual_album('https://tidal.com/' + path, '음반', '연주자')['url'], 'https://tidal.com/browse/album/123')
         for url in ['http://tidal.com/album/123', 'https://tidal.com/track/123', 'https://music.apple.com.evil.com/kr/album/123', 'https://user:pass@tidal.com/album/123', 'https://tidal.com:123/album/123', 'javascript:alert(1)']:
             with self.assertRaises(MusicError):
                 manual_album(url, '음반', '연주자')

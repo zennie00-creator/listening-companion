@@ -19,7 +19,7 @@ def manual_album(url, title, artists):
             provider, record_id = 'Apple Music', match[2]
             target = f'https://music.apple.com/{match[1].lower()}/album/{record_id}'
         elif parsed.hostname in ('tidal.com', 'www.tidal.com', 'listen.tidal.com'):
-            match = re.fullmatch(r'/(?:browse/)?album/([1-9][0-9]{0,15})/?', parsed.path)
+            match = re.fullmatch(r'/(?:browse/)?album/(?:[^/]+/)?([1-9][0-9]{0,15})(?:/u)?/?', parsed.path)
             if not match:
                 raise ValueError()
             provider, record_id = 'TIDAL', match[1]
