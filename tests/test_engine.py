@@ -1,0 +1,207 @@
+"""Engine boundaries with synthetic catalogue rows. No AI, no network."""
+import unittest
+from unittest.mock import patch
+
+from listening import music
+from listening.candidates import Candidate, compare_local
+from listening.discovery import choose, lead_identity, select_recordings
+from listening.explanation import explain
+from listening.identity import edition_keys, recorded_year, shared_edition, soloists, work_keys
+from scripts.qa_roon import album_observations
+
+SOUND = '새로운 대편성 관현악의 타격감과 잔향'
+
+
+def album(ident, title, credits, track='', **extra):
+    return dict(dict(id=f'itunes-us-{ident}', title=title, artists=credits, matchedTrack=track, matchedArtists=credits,
+                     provider='Apple Music', country='US', url=f'https://music.apple.com/us/album/{ident}'), **extra)
+
+
+def search(artist, term, **extra):
+    return dict(dict(term=term, artist=artist, reason='', basisIds=[]), **extra)
+
+
+def entry(row, artist='Conductor', composer='Beethoven', aliases=('Symphony No. 9',), lead=None):
+    lead = lead or lead_identity(search(artist, 'x', composer=composer, workAliases=list(aliases)))
+    return dict(album=row, lead=lead, search=search(artist, 'x'))
+
+
+def run(searches, scope, direction='비교', found=None, notes=(), include_heard=True, remaining=15):
+    request = dict(direction=direction, genre='클래식', goals=[], include_heard=include_heard)
+    with music.discovery_budget() as trace, patch.object(music, 'remaining_discovery_time', return_value=remaining), \
+            patch.object(music, 'work_recordings', side_effect=lambda term, artist, *_: found.get(artist, [])), \
+            patch.object(music, 'discover_album', side_effect=lambda title, artist, _: found.get(artist, [])), \
+            patch.object(music, 'release_track', return_value={}):
+        result = select_recordings(dict(scope=scope, searches=searches, summary=''), request, list(notes), [], {}, False,
+                                   [], 0, [], '', '', lambda note: note['album'])
+    return result, trace
+
+
+class IdentityTests(unittest.TestCase):
+    def test_composer_prefix_does_not_merge_different_works(self):
+        fifth = album(1, 'Beethoven: No. 5', 'Karajan & BPO', 'Beethoven: Symphony No. 5: I. Allegro')
+        ninth = album(2, 'Beethoven: No. 9', 'Karajan & BPO', 'Beethoven: Symphony No. 9: IV. Finale')
+        self.assertFalse(shared_edition(edition_keys(fifth), edition_keys(ninth)))
+        self.assertFalse(work_keys('', ['Strauss: Don Juan']) & work_keys('', ['Strauss: Also sprach Zarathustra']))
+
+    def test_one_work_in_several_spellings(self):
+        for composer, names in {
+            'Dvořák': ['Symphony No. 9 "From the New World"', 'Symphony No.9 in E Minor, Op. 95: I', 'Sinfonie Nr. 9', '교향곡 9번 E단조'],
+            'Igor Stravinsky': ['The Rite of Spring', 'Le Sacre du printemps: Part I', 'Stravinsky: Rite of Spring'],
+        }.items():
+            keys = [work_keys(composer, [name]) for name in names]
+            self.assertTrue(all(k and k == keys[0] for k in keys), keys)
+        self.assertEqual(work_keys('Gustav Mahler', ['Symphony No. 2']), work_keys('말러', ['교향곡 2번 C단조 부활']))
+
+    def test_numbered_suites_and_keys_stay_separate(self):
+        self.assertFalse(work_keys('Bach', ['Cello Suite No. 1']) & work_keys('Bach', ['Cello Suite No. 2']))
+        self.assertFalse(work_keys('Schubert', ['String Quartet in A Minor']) & work_keys('Schubert', ['String Quartet in C']))
+        self.assertFalse(work_keys('Beethoven', ['Op. 27 No. 1']) & work_keys('Beethoven', ['Op. 27 No. 2']))
+
+    def test_recording_year_needs_performance_wording(self):
+        for title, year in [('Symphony (Recorded October 1962)', '1962'), ('Symphony (Live in Tokyo, 1977)', '1977'),
+                            ('Symphony (1977 Recording)', '1977'), ('Symphony (Live) [2019 Remaster]', ''),
+                            ('Symphony (Recorded 1961-1962)', ''), ('The 1955 & 1981 Recordings', ''),
+                            ('1812 Overture (Live)', ''), ('Symphony (1977)', '')]:
+            self.assertEqual(recorded_year(dict(title=title)), year, title)
+
+    def test_missing_year_is_unknown_not_a_new_session(self):
+        track = 'Symphony No. 9: IV. Finale'
+        dated = edition_keys(album(1, 'Nine (Recorded 1962)', 'Karajan & BPO', track))
+        undated = edition_keys(album(2, 'Best of Nine', 'BPO & Karajan', track))
+        later = edition_keys(album(3, 'Nine (Recorded 1977)', 'Karajan & BPO', track))
+        self.assertEqual(shared_edition(dated, undated), 'unknown')
+        self.assertEqual(shared_edition(dated, later), '')
+        self.assertEqual(shared_edition(dated, dated), 'same')
+
+    def test_shared_orchestra_is_not_a_shared_conductor(self):
+        self.assertFalse(soloists('Karajan & Berliner Philharmoniker') & soloists('Claudio Abbado, Berliner Philharmoniker'))
+        self.assertTrue(soloists('Karajan & Berliner Philharmoniker') & soloists('Wiener Philharmoniker & Karajan'))
+
+
+class SelectionTests(unittest.TestCase):
+    def test_choose_is_repeatable_and_keeps_earlier_choices(self):
+        pool = [entry(album(i, f'A{i}', f'Conductor {i}', 'Symphony No. 9: I')) for i in range(5)]
+        full, _ = choose(pool, False)
+        self.assertEqual(len(full), 3)
+        self.assertEqual(choose(pool[:2], False)[0], full[:2])
+        self.assertEqual(choose(pool, False)[0], full)
+
+    def test_reissue_without_a_session_is_reported_not_counted(self):
+        track = 'Symphony No. 9: IV. Finale'
+        rows = [album(1, 'Nine (Recorded 1962)', 'Karajan & BPO', track), album(2, 'Best of Nine', 'Karajan & BPO', track),
+                album(3, 'Nine (Recorded 1977)', 'Karajan & BPO', track)]
+        leads = [search('Karajan', 'Nine', composer='Beethoven', workAliases=['Symphony No. 9']) for _ in range(3)]
+        result, trace = run(leads, 'artist_focus', found={'Karajan': rows})
+        self.assertEqual([a['recordedYear'] for a in result['albums']], ['1962', '1977'])
+        self.assertEqual([a['metadata']['session_basis'] for a in result['albums']], ['catalogue text'] * 2)
+        self.assertGreaterEqual(result['diagnostics']['rejected']['session unknown'], 1)
+        self.assertTrue(any('session unverified' in e.get('reason', '') for e in trace))
+
+    def test_heard_work_does_not_hide_other_works_by_the_same_performers(self):
+        heard = album(1, 'Beethoven 5', 'Karajan & BPO', 'Beethoven: Symphony No. 5: I. Allegro')
+        other = album(2, 'Beethoven 9', 'Karajan & BPO', 'Beethoven: Symphony No. 9: IV. Finale')
+        note = dict(id='n', albumId=heard['id'], album=heard)
+        lead = search('Karajan', 'Nine', composer='Beethoven', workAliases=['Symphony No. 9'])
+        result, _ = run([lead], 'artist_focus', found={'Karajan': [other]}, notes=[note], include_heard=False)
+        self.assertEqual([a['id'] for a in result['albums']], [other['id']])
+
+    def test_broad_discovery_rejects_a_conductor_repeated_through_the_orchestra(self):
+        found = {'Karajan': [album(1, 'One', 'Karajan & Berliner Philharmoniker')],
+                 'Wiener Philharmoniker': [album(2, 'Two', 'Wiener Philharmoniker & Karajan')],
+                 'Abbado': [album(3, 'Three', 'Abbado & Berliner Philharmoniker')]}
+        result, _ = run([search(a, t) for a, t in [('Karajan', 'One'), ('Wiener Philharmoniker', 'Two'), ('Abbado', 'Three')]],
+                        'discovery', found=found)
+        self.assertEqual([a['title'] for a in result['albums']], ['One', 'Three'])
+        self.assertEqual(result['diagnostics']['rejected'], {'same principal': 1})
+        self.assertIn('supplemental plan skipped', result['diagnostics']['shortage'])
+
+    def test_every_route_carries_the_contract_and_references_are_not_live(self):
+        result, _ = run([search('Nobody', 'Missing')], 'discovery', SOUND, found={})
+        self.assertEqual(len(result['albums']), 3)
+        self.assertEqual((result['diagnostics']['live'], result['diagnostics']['reference']), (0, 3))
+        for card in result['albums']:
+            self.assertEqual((card['catalogueOrigin'], card['metadata']['evidence']), ('reference', 'reference'))
+            self.assertEqual(card['metadata']['observed_at'], '')
+            self.assertTrue(card['metadata']['checked_at'])
+
+    def test_reference_shelf_prefers_a_work_not_already_shown(self):
+        live = album(9, 'Mahler 2', 'Someone New', 'Symphony No. 2 in C Minor: I', verifiedComposer='mahler')
+        lead = search('Someone New', 'Mahler 2', composer='Mahler', workAliases=['Symphony No. 2'])
+        result, _ = run([lead], 'discovery', SOUND, found={'Someone New': [live]})
+        self.assertEqual([a['catalogueOrigin'] for a in result['albums']], ['live', 'reference', 'reference'])
+        self.assertIn('4번', result['albums'][1]['referenceWork'])
+
+    def test_provider_outage_and_empty_search_are_different_shortages(self):
+        result, _ = run([search('Nobody', 'Missing')], 'discovery', found={})
+        self.assertIn('no catalogue match', result['diagnostics']['shortage'])
+        with patch.object(music, 'discover_album', side_effect=music.MusicError('down')), \
+                patch.object(music, 'remaining_discovery_time', return_value=15):
+            result = select_recordings(dict(scope='discovery', searches=[search('A', 'B')]),
+                                       dict(direction='x', genre='', goals=[], include_heard=True), [], [], {}, False,
+                                       [], 0, [], '', '', lambda n: {})
+        self.assertIn('provider error', result['diagnostics']['shortage'])
+        self.assertNotIn('no catalogue match', result['diagnostics']['shortage'])
+
+
+class ExplanationTests(unittest.TestCase):
+    def test_track_task_names_strings_only_for_orchestral_requests(self):
+        for track in ('So What', 'Blue in Green: Andante', 'Finale'):
+            self.assertNotRegex(music.track_experiment(track), '현의|현악')
+            self.assertRegex(music.track_experiment(track, True), '현의|현악')
+        self.assertNotIn('종소리', music.track_experiment('Isabella'))
+
+    def test_cue_for_another_work_is_dropped_and_other_movement_is_marked(self):
+        row = album(1, 'Mahler', 'A', 'Symphony No. 2 in C Minor: I. Allegro')
+        self.assertEqual(explain(row, '교향곡 5번 4악장 도입부를 비교해 보세요.', True, True)['reason'], '')
+        cue = '4악장 도입부에서 목소리를 따라가 보세요.'
+        card = explain(row, cue, True, True)
+        self.assertEqual((card['reason'], card['explanation']['suggestion']['movement']), (cue, 'unconfirmed'))
+        first = explain(row, '1악장 도입부에서 저음 현을 따라가 보세요.', True, True)
+        self.assertEqual(first['explanation']['suggestion']['movement'], 'confirmed')
+
+    def test_sound_verdict_is_removed_without_a_sound_request(self):
+        card = explain(album(1, 'A', 'B'), '피아노 선율을 따라가 보세요. 최고의 음질로 녹음되었습니다.', False, False)
+        self.assertEqual(card['reason'], '피아노 선율을 따라가 보세요.')
+
+    def test_review_of_another_work_is_not_evidence_for_this_track(self):
+        base = album(1387028462, 'Beethoven: Symphonies Nos. 1–9', 'LSO & Haitink', verifiedComposer='beethoven')
+        fourth = explain(dict(base, matchedTrack='Symphony No. 4 in B-Flat Major: I'), '', True, True)['explanation']
+        ninth = explain(dict(base, matchedTrack='Symphony No. 9 in D Minor: I'), '', True, True)['explanation']
+        self.assertIn('review', [f['kind'] for f in fourth['facts']])
+        self.assertNotIn('review', [f['kind'] for f in ninth['facts']])
+        self.assertIn('sound', ninth['unverified'])
+        self.assertEqual(music.session_year(dict(base, matchedTrack='Symphony No. 4: I')), ('2006', 'dated reference'))
+        self.assertEqual(music.session_year(dict(base, matchedTrack='Symphony No. 9: I')), ('', ''))
+
+    @patch('requests.get')
+    def test_example_track_is_not_proof_of_the_requested_work(self, get):
+        rows = [dict(kind='song', collectionId=1, trackName=name, artistName='Orchestra')
+                for name in ('The Firebird: Finale', 'The Rite of Spring: Dance')]
+        get.return_value.json.return_value = {'results': rows}
+        named = music.release_track({'id': 'itunes-us-1'}, 'Orchestra', 'The Rite of Spring')
+        self.assertEqual((named['matchedTrack'], named['trackNamesTitle']), (rows[1]['trackName'], True))
+        example = dict(album(1, 'Showpieces', 'Orchestra'), **music.release_track({'id': 'itunes-us-1'}, 'Orchestra', 'Showpieces'))
+        self.assertEqual(Candidate.catalogue(example).evidence, 'release')
+
+
+class ContractTests(unittest.TestCase):
+    def test_display_text_cannot_claim_identity(self):
+        shown = Candidate.browse_album(dict(item_key='1:2', title='T', subtitle=None), 'now')
+        self.assertEqual((shown.id_scope, shown.evidence, shown.credits), ('session', 'display', ''))
+        for claim in (dict(recording_id='x'), dict(work='x'), dict(session='1962', session_basis='x')):
+            with self.assertRaises(ValueError):
+                Candidate('Roon Browse', '1', 'T', 'C', **claim)
+        with self.assertRaises(ValueError):
+            Candidate('Apple Music', '1', 'T', 'C', evidence='track', session='1962')
+
+    def test_one_roon_album_found_by_two_queries_is_one_observation(self):
+        item = dict(title='Debut', subtitle='Trio', hint='list')
+        rows = [dict(query=q, path=['search', 'Albums'], list=dict(title='Albums'), observedAt='now',
+                     items=[dict(item, item_key=q)]) for q in ('a', 'b')]
+        card = Candidate.catalogue(album(1, 'Debut', 'Trio'))
+        self.assertTrue(compare_local([card], album_observations(rows, 'Albums'))[0]['roon_display_match'])
+        rows[0]['items'].append(dict(item, item_key='other'))
+        self.assertFalse(compare_local([card], album_observations(rows, 'Albums'))[0]['roon_display_match'])
+        self.assertTrue(compare_local([card], album_observations(rows, 'Albums', 'b'))[0]['roon_display_match'])
+        self.assertIsNone(album_observations(rows, 'Tracks'))

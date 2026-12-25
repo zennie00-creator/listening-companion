@@ -1,118 +1,192 @@
-"""Catalogue verification, selection and explanation without Streamlit state."""
+"""Catalogue verification, selection and explanation without Streamlit state.
+
+    leads (plan) -> verify_lead -> choose -> explain -> cards + diagnostics
+
+verify_lead is the only step that asks a catalogue. choose is a pure function over
+the verified pool, so the same pool always gives the same cards."""
+from collections import Counter
 from . import music
 from .candidates import Candidate
 from .experience import album_identity
+from .explanation import explain
+from .identity import edition_keys, performer_key, reference_work_keys, shared_edition, soloists, work_keys
 from .links import MusicError
 from .store import now
+
+TARGET = 3
+REJECTIONS = {'excluded': 'excluded release', 'excluded version': 'same performance as an excluded release',
+              'same edition': 'duplicate edition', 'session unknown': 'same credits, recording session unverified',
+              'same principal': 'repeated principal', 'same work': 'same verified work'}
+
+
+def exclusions(request, notes, reactions, seen, prior_keys, note_to_album):
+    """Release ids and edition keys that must not appear again."""
+    ids, keys = set(seen), set(prior_keys)
+    if not request['include_heard']:
+        for item in notes + [r for r in reactions if r.get('action') in ('skip', 'heard', 'known')]:
+            if item.get('albumId'):
+                ids.add(album_identity(item['albumId']))
+                keys.update(edition_keys(note_to_album(item) or {}))
+    return ids, keys
+
+
+def lead_identity(search):
+    composer, aliases = music.classical_work(search)
+    artist = music.catalogue_credit(search)
+    return dict(artist=artist, artist_key=music.normalize(artist), composer=composer, aliases=aliases,
+                works=work_keys(composer, aliases or [search.get('albumTitle') or search['term']]))
+
+
+def verify_lead(search, lead, broad, audio, guide):
+    """Ask the catalogues about one lead. Return only releases whose text matches it."""
+    def live_catalogue(query, provider):
+        return music.apple_albums(query) if provider == 'Apple Music' else music.brainz_albums(query)
+
+    artist = lead['artist'] or search['artist']
+    origin = 'live'
+    if 'editorialReference' in search and not broad:
+        found, origin = [search['editorialReference']], 'reference'
+    elif 'recording' in search:
+        found, origin = [search['recording']], 'reference'
+    elif lead['aliases']:
+        found = sorted(music.work_recordings(search['term'], artist, lead['aliases'], lead['composer']),
+                       key=lambda a: a['id'] not in guide)
+    else:
+        found = music.discover_album(search.get('albumTitle') or search['term'], artist, live_catalogue)
+    verified = []
+    for album in found:
+        if (audio and not album.get('matchedTrack') and album.get('country') == 'US'
+                and album.get('provider') == 'Apple Music' and origin == 'live'):
+            album = dict(album, **music.release_track(album, artist, search.get('albumTitle') or search['term']))
+        year, basis = music.session_year(album)
+        verified.append(dict(album, catalogueOrigin='reference' if album.get('referenceOnly') else origin,
+                             recordedYear=year, recordedBasis=basis))
+    return verified
+
+
+def _verdict(entry, pool, accepted, broad, excluded_ids, excluded_keys):
+    """'' if this verified candidate may join the accepted cards, else the reason."""
+    album, lead = entry['album'], entry['lead']
+    ident = album_identity(album['id'])
+    if ident in excluded_ids:
+        return 'excluded'
+    credit, year = performer_key(album.get('matchedArtists') or album['artists']), album.get('recordedYear')
+    # If the catalogue also lists an excluded pressing, keep that performance out
+    # of the comparison even under another release ID.
+    for other in pool:
+        other_album = other['album']
+        if (other['lead'] is lead and other_album.get('matchedTrack') and album_identity(other_album['id']) in excluded_ids
+                and performer_key(other_album.get('matchedArtists') or other_album['artists']) == credit
+                and not (year and other_album.get('recordedYear') and year != other_album['recordedYear'])):
+            return 'excluded version'
+    keys = edition_keys(album)
+    taken = set(excluded_keys).union(*(edition_keys(a['album']) for a in accepted))
+    relation = shared_edition(keys, taken)
+    if relation or any(album_identity(a['album']['id']) == ident for a in accepted):
+        return 'session unknown' if relation == 'unknown' else 'same edition'
+    if broad:
+        names = soloists(album.get('matchedArtists') or album['artists'])
+        for other in accepted:
+            other_credit = other['album'].get('matchedArtists') or other['album']['artists']
+            if (credit and credit == performer_key(other_credit)) or names & soloists(other_credit):
+                return 'same principal'
+        works = _works(entry)
+        if any(works & _works(other) for other in accepted):
+            return 'same work'
+    return ''
+
+
+def _works(entry):
+    track = entry['album'].get('matchedTrack')
+    return entry['lead']['works'] | (work_keys(entry['lead']['composer'], [track]) if track else set())
+
+
+def choose(pool, broad, excluded_ids=(), excluded_keys=(), limit=TARGET):
+    """Pick cards from verified candidates, in order, at most one for each lead.
+
+    Pure and prefix-stable: adding candidates never changes earlier choices."""
+    accepted, rejected = [], []
+    for entry in pool:
+        if len(accepted) >= limit:
+            break
+        if any(entry['lead'] is other['lead'] for other in accepted):
+            continue
+        reason = _verdict(entry, pool, accepted, broad, excluded_ids, excluded_keys)
+        if reason:
+            rejected.append((entry, reason))
+        else:
+            accepted.append(entry)
+    return accepted, rejected
+
+
+def _finish(card, origin):
+    """Attach the provider contract to a card from any route."""
+    card = dict(card, catalogueOrigin=origin)
+    return dict(card, metadata=Candidate.catalogue(card, now() if origin == 'live' else '').fields())
 
 
 def select_recordings(plan, request, notes, reactions, previous, more, seen, round_index, history,
                       api_key, model, note_to_album):
-    albums, errors = [], []
-    heard = {album_identity(n.get('albumId')) for n in notes if n.get('albumId')}
-    skipped = {album_identity(r.get('albumId')) for r in reactions if r.get('action') in ('skip', 'heard', 'known')}
-    excluded = set(seen)
+    errors, pool, rejected = [], [], []
     prior_keys = set(previous.get('seenEditions', [])) if more else set()
-    excluded_keys = prior_keys.copy()
-    if not request['include_heard']:
-        for item in notes + [r for r in reactions if r.get('action') in ('skip', 'heard', 'known')]:
-            if item.get('albumId'):
-                excluded_keys.update(music.edition_keys(note_to_album(item) or {}))
-        excluded.update(heard | skipped)
-    guide = {a['id']: a for a in music.recording_options(request['direction'], excluded)
-             if not music.edition_keys(a) & excluded_keys}
+    excluded_ids, excluded_keys = exclusions(request, notes, reactions, seen, prior_keys, note_to_album)
+    guide = {a['id']: a for a in music.recording_options(request['direction'], excluded_ids)
+             if not shared_edition(edition_keys(a), excluded_keys)}
     broad = not guide and music.broad_discovery(request['direction'], plan)
     audio = music.sound_requested(request['direction'], request['goals'])
-    artist_keys, credit_keys, selected_works = set(), set(), set()
-
-    def live_catalogue(query, provider):
-        return music.apple_albums(query) if provider == 'Apple Music' else music.brainz_albums(query)
+    orchestral = any(word in music.normalize(request['direction'] + ' ' + request['genre'])
+                     for word in ('관현악', '대편성', 'orchestra'))
+    accepted, shortage = [], []
 
     def resolve(searches):
+        nonlocal accepted, rejected
         ordered = music.varied_searches(searches, broad)
         for search in sorted(ordered, key=lambda lead: 'editorialReference' in lead or 'recording' in lead):
-            if len(albums) >= 3:
+            if len(accepted) >= TARGET:
                 break
             if music.remaining_discovery_time() < 1:
+                shortage.append('time budget')
                 errors.append('추천 검색 시간 한도에 도달했습니다. 확인된 후보만 표시합니다.')
                 break
-            artist = music.catalogue_credit(search)
-            composer, aliases = music.classical_work(search)
-            work = music.work_keys(composer, aliases or [search.get('albumTitle') or search['term']])
-            if broad and work & selected_works:
+            lead = lead_identity(search)
+            # Skip lookups that selection would reject anyway.
+            if broad and any(lead['works'] & _works(entry) for entry in accepted):
                 music.discovery_event('repeated composition', term=search['term'])
                 continue
-            artist_key = music.normalize(artist)
-            if broad and artist_key in artist_keys:
+            if broad and lead['artist_key'] in {entry['lead']['artist_key'] for entry in accepted}:
                 music.discovery_event('repeated principal', artist=search['artist'])
                 continue
+            music.discovery_event('lead', term=search['term'], artist=search['artist'],
+                                  title=search.get('albumTitle'), aliases=search.get('workAliases', []))
+            if not lead['artist'] and broad:
+                shortage.append('unresolved credit')
+                music.discovery_event('unresolved catalogue credit', artist=search['artist'])
+                continue
+            if broad and 'editorialReference' in search and not lead['aliases']:
+                # Dated references are applied only after live leads have run.
+                music.discovery_event('editorial lead deferred')
+                continue
             try:
-                music.discovery_event('lead', term=search['term'], artist=search['artist'],
-                                title=search.get('albumTitle'), aliases=search.get('workAliases', []))
-                if not artist and broad:
-                    music.discovery_event('unresolved catalogue credit', artist=search['artist'])
-                    continue
-                if broad and 'editorialReference' in search and not aliases:
-                    # Dated references are applied only after live leads have run.
-                    music.discovery_event('editorial lead deferred')
-                    continue
-                elif not broad and 'editorialReference' in search:
-                    candidates = [search['editorialReference']]
-                elif 'recording' in search:
-                    candidates = [search['recording']]
-                elif aliases:
-                    tracks = music.work_recordings(search['term'], artist or search['artist'], aliases, composer)
-                    candidates = sorted(tracks, key=lambda a: a['id'] not in guide)
-                elif search.get('albumTitle'):
-                    candidates = music.discover_album(search['albumTitle'], artist or search['artist'], live_catalogue)
-                else:
-                    candidates = music.discover_album(search['term'], artist or search['artist'], live_catalogue)
-                # If the catalogue also lists an excluded pressing, keep that
-                # performance out of the comparison even under another release ID.
-                excluded_versions = [(music.performer_key(a.get('matchedArtists') or a['artists']),
-                                      music.recorded_year(a)) for a in candidates
-                                     if album_identity(a['id']) in excluded and a.get('matchedTrack')]
-                for album in candidates:
-                    ident = album_identity(album['id'])
-                    credit = music.performer_key(album.get('matchedArtists') or album['artists'])
-                    year = music.recorded_year(album)
-                    if ident in excluded or any(credit == prior and not (year and other and year != other)
-                                                for prior, other in excluded_versions):
-                        continue
-                    keys = music.edition_keys(album)
-                    if keys & excluded_keys or any(a['id'] == album['id'] for a in albums) or (broad and credit and credit in credit_keys):
-                        music.discovery_event('duplicate edition or performer')
-                        continue
-                    if (audio and not album.get('matchedTrack') and album.get('country') == 'US'
-                            and album.get('provider') == 'Apple Music' and not album.get('referenceOnly')):
-                        album = dict(album, **music.release_track(album, artist))
-                    verified_work = music.work_keys(composer, [album['matchedTrack']]) if album.get('matchedTrack') else set()
-                    if broad and verified_work & selected_works:
-                        music.discovery_event('same verified work', id=ident)
-                        continue
-                    selected_works.update(work | verified_work)
-                    excluded_keys.update(keys)
-                    artist_keys.add(artist_key)
-                    credit_keys.add(credit)
-                    candidate = dict(album | guide.get(album['id'], {}), basisIds=search['basisIds'],
-                                     reason=music.listening_cue(search['reason']) if audio else search['reason'])
-                    if audio:
-                        candidate['soundRequested'] = True
-                        if candidate.get('matchedTrack') and not candidate.get('listeningPoint'):
-                            candidate['listeningPoint'] = '청취 실험 · ' + music.track_experiment(candidate['matchedTrack'])
-                        evidence = music.recording_evidence(candidate)
-                        if evidence:
-                            candidate['recordingEvidence'] = evidence
-                    candidate['catalogueOrigin'] = 'reference' if 'recording' in search or candidate.get('referenceOnly') else 'live'
-                    music.discovery_event('accepted', origin=candidate['catalogueOrigin'], id=ident)
-                    candidate['metadata'] = Candidate.catalogue(candidate, now() if candidate['catalogueOrigin'] == 'live' else '').fields()
-                    albums.append(candidate)
-                    break
+                found = verify_lead(search, lead, broad, audio, guide)
             except MusicError as error:
+                shortage.append('provider error')
                 errors.append(str(error))
+                continue
+            if not found:
+                shortage.append('no catalogue match')
+            before = len(accepted)
+            pool.extend(dict(album=album, lead=lead, search=search) for album in found)
+            accepted, rejected = choose(pool, broad, excluded_ids, excluded_keys)
+            for entry, reason in rejected:
+                if entry['lead'] is lead:
+                    music.discovery_event('rejected', reason=REJECTIONS[reason], id=album_identity(entry['album']['id']))
+            for entry in accepted[before:]:
+                music.discovery_event('accepted', origin=entry['album']['catalogueOrigin'],
+                                      id=album_identity(entry['album']['id']))
 
     resolve(plan['searches'])
-    wants_more = (broad and len(albums) < 3) or (len(albums) < 2 and not any(s.get('workAliases') for s in plan['searches']))
+    wants_more = ((broad and len(accepted) < TARGET)
+                  or (len(accepted) < 2 and not any(s.get('workAliases') for s in plan['searches'])))
     if wants_more and not guide and music.remaining_discovery_time() >= 16:
         tried = ', '.join(s['artist'] + ' / ' + s['term'] for s in plan['searches'])
         direction = request['direction'] + '\n같은 조건에서 앞서 검색한 다음 음반 이외의 후보를 골라주세요: ' + tried
@@ -126,32 +200,54 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
         except MusicError as error:
             errors.append(str(error))
     elif wants_more and not guide:
+        shortage.append('supplemental plan skipped')
         music.discovery_event('supplemental plan skipped', reason='less than 16 seconds remaining')
+
+    albums = []
+    for entry in accepted:
+        album = dict(entry['album'] | guide.get(entry['album']['id'], {}), basisIds=entry['search']['basisIds'])
+        card = explain(album, entry['search']['reason'], audio, orchestral)
+        albums.append(_finish(card, entry['album']['catalogueOrigin']))
     if not albums and guide:
-        albums = [dict(album, provider='Apple Music', country='US', userProvided=False) for album in guide.values()]
+        for album in guide.values():
+            year, basis = music.session_year(album)
+            card = dict(album, provider='Apple Music', country='US', userProvided=False,
+                        recordedYear=year, recordedBasis=basis)
+            albums.append(_finish(card, 'reference'))
         plan = dict(plan, summary='요청에 언급된 작품을 수록한 참고 음반입니다. 발매본별 연주자와 감상 포인트를 비교해 보세요.')
-    if len(albums) < 3 and not guide and audio:
+    if len(albums) < TARGET and not guide and audio:
         # When the live catalogue fails, provide dated editorial references only
         # for a compatible broad orchestral request. No additional network/API
         # call or manufactured claim; preserve all heard/seen exclusions.
+        live = len(albums)
+        works = set().union(*(_works(entry) for entry in accepted))
+        credits = {performer_key(a.get('matchedArtists') or a['artists']) for a in albums}
+        taken = excluded_keys.union(*(edition_keys(a) for a in albums))
         refs = music.broad_editorial_fallback(request['direction'], request['genre'], request['goals'], plan)
-        added = 0
+        # Prefer a composition that is not on screen yet. The reference shelf is
+        # small, so a repeated composition is still better labelled than hidden.
+        refs.sort(key=lambda c: bool(reference_work_keys(c['referenceWork']) & works))
         for candidate in refs:
-            if len(albums) >= 3:
+            if len(albums) >= TARGET:
                 break
-            ident = album_identity(candidate['id'])
-            keys = music.edition_keys(candidate)
-            credit = music.performer_key(candidate['artists'])
-            if ident in excluded or keys & excluded_keys or credit in credit_keys or any(album_identity(a['id']) == ident for a in albums):
+            ident, credit = album_identity(candidate['id']), performer_key(candidate['artists'])
+            if (ident in excluded_ids or shared_edition(edition_keys(candidate), taken) or credit in credits
+                    or any(album_identity(a['id']) == ident for a in albums)):
                 continue
-            albums.append(candidate)
-            excluded_keys.update(keys)
-            credit_keys.add(credit)
-            added += 1
-        if added:
-            plan = dict(plan, summary=('실시간 검색 후보와 기존 검증 자료의 참고 음반을 함께 표시합니다.'
-                                      if len(albums) > added else
+            albums.append(_finish(candidate, 'reference'))
+            taken.update(edition_keys(candidate))
+            credits.add(credit)
+        if len(albums) > live:
+            plan = dict(plan, summary=('실시간 검색 후보와 기존 검증 자료의 참고 음반을 함께 표시합니다.' if live else
                                       '실시간 검색에서 확인한 음반이 없어 기존 검증 자료의 참고 음반을 표시합니다.'))
-    return {'plan': plan, 'albums': albums[:3], 'errors': list(dict.fromkeys(errors)),
-        'request': request, 'round': round_index,
-        'seenEditions': sorted(prior_keys.union(*(music.edition_keys(a) for a in albums[:3]))), 'seen': (seen + [album_identity(a['id']) for a in albums[:3]])[-200:]}
+
+    albums = albums[:TARGET]
+    origins = Counter(a['catalogueOrigin'] for a in albums)
+    reasons = Counter(reason for _, reason in rejected)
+    diagnostics = dict(target=TARGET, live=origins['live'], reference=origins['reference'], verified=len(pool),
+                       rejected=dict(reasons), shortage=sorted(set(shortage)) if origins['live'] < TARGET else [])
+    music.discovery_event('selection', **diagnostics)
+    return {'plan': plan, 'albums': albums, 'errors': list(dict.fromkeys(errors)),
+            'request': request, 'round': round_index, 'diagnostics': diagnostics,
+            'seenEditions': sorted(prior_keys.union(*(edition_keys(a) for a in albums))),
+            'seen': (seen + [album_identity(a['id']) for a in albums])[-200:]}

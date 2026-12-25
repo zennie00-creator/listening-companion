@@ -114,6 +114,11 @@ def render_candidate(album, key, choose=True):
                 st.caption('수록곡 · ' + album['matchedTrack'])
                 if album.get('matchedArtists'):
                     st.caption('이 수록곡의 연주 · ' + album['matchedArtists'])
+            if album.get('recordedYear'):
+                basis = '카탈로그 표기' if album.get('recordedBasis') == 'catalogue text' else '날짜가 있는 참고 자료'
+                st.caption(f"녹음 시기 · {album['recordedYear']}년 ({basis})")
+            elif album.get('verifiedWork'):
+                st.caption('녹음 시기 미확인 · 발매일은 녹음 시기가 아닙니다.')
             if album.get('sourceNote'):
                 st.write(album['sourceNote'])
                 for label, url in album['sources'].items():
@@ -124,17 +129,24 @@ def render_candidate(album, key, choose=True):
             if evidence:
                 with st.expander('녹음 자료 · 확인된 판본'):
                     st.caption('자료 대상 작품 · ' + evidence.get('work', ''))
+                    if evidence.get('recorded'):
+                        st.caption('자료에 적힌 녹음 정보 · ' + evidence['recorded'])
                     st.write(evidence.get('sound', ''))
                     for source in evidence.get('sources', []):
                         st.link_button(source['title'], source['url'])
                         st.caption(source.get('scope', ''))
+            explanation = album.get('explanation', {})
             if album.get('soundRequested'):
-                if not (evidence or album.get('sourceNote')):
+                if evidence and explanation.get('review_covers_track') is False:
+                    st.caption('위 녹음 자료는 이 음반의 다른 작품에 관한 것입니다. 이 수록곡의 음향 근거로 쓰지 않습니다.')
+                elif not (evidence or album.get('sourceNote')):
                     st.caption('이 판본의 요청 음향 특성은 독립 자료에서 확인하지 못했습니다.')
                 else:
                     st.caption('녹음 자료와 별개로 해당 스트리밍 마스터의 음질 및 내 시스템에서의 재생은 확인하지 않았습니다.')
             if album.get('reason'):
                 st.write(('AI 청취 제안 · 음질 미검증 · ' if album.get('soundRequested') else 'AI 청취 제안 · ') + album['reason'])
+                if explanation.get('suggestion', {}).get('movement') == 'unconfirmed':
+                    st.caption('제안에 나온 악장이 이 음반에 수록되어 있는지는 확인하지 않았습니다.')
             elif album.get('soundRequested') and not album.get('listeningPoint'):
                 st.caption('구체적인 청취 지점은 아직 확인하지 못했습니다.')
             if choose and st.button('이 음반으로 감상 남기기', key='pick_' + key):
@@ -215,6 +227,9 @@ def discover(store, notes, api_key, model):
         if result['albums']:
             live_count = sum(a.get('catalogueOrigin') == 'live' for a in result['albums'])
             st.caption(f"이번 카탈로그 조회 {live_count}장 · 기존 참고 자료 {len(result['albums']) - live_count}장")
+        repeats = result.get('diagnostics', {}).get('rejected', {}).get('session unknown', 0)
+        if repeats:
+            st.caption(f'같은 연주자의 같은 작품 {repeats}장은 녹음 시기를 확인하지 못해 별개의 녹음으로 세지 않았습니다. 재발매일 수 있습니다.')
         for error in result['errors']:
             st.warning(error)
         if result['plan'].get('clarification'):
