@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
-const {view, createServer, stateFile, parse, hostNames, stayConnected, forgetFailed, meter} = require('./now');
+const {view, composerOnly, albumPerformers, performerCache, createServer, stateFile, parse, hostNames, stayConnected, forgetFailed, meter} = require('./now');
 
 const zone = (name, state, line1, extra = {}) => ({display_name: name, zone_id: 'id-' + name, state,
   now_playing: line1 && {three_line: {line1, line2: '[[7|Artist A]] / Artist B', line3: 'Album'}, seek_position: 0, length: 60, image_key: 'k'}, ...extra});
@@ -55,7 +55,7 @@ test('no connection and a Roon error give a message without tracks', async () =>
   await serve(broken, undefined, async get => assert.match(JSON.parse((await get('/now')).body).message, /응답하지/));
 });
 
-test('only get_zones is ever called', () => {
+test('get_zones is the only transport request', () => {
   const source = fs.readFileSync(path.join(__dirname, 'now.js'), 'utf8');
   assert.deepEqual([...source.matchAll(/RoonApiTransport\.(\w+)/g)].map(m => m[1]), ['get_zones']);
 });
@@ -111,4 +111,45 @@ test('usage is measured per interval and restarts with a new connection', () => 
     memory_mb: 50, roon_received_kb: 10, roon_sent_kb: 2});
   const second = measure({bytesRead: 1024, bytesWritten: 0});
   assert.deepEqual([second.cpu_percent_of_one_core, second.roon_received_kb], [0, 1]);
+});
+
+const concerto = {artists: 'Ludwig van Beethoven', album: 'Beethoven: Violin Concerto', track: 'I. Allegro'};
+
+test('a lone composer is recognised; performers and pop artists are not', () => {
+  assert.equal(composerOnly(concerto), true);
+  assert.equal(composerOnly({...concerto, artists: 'Violinist / Ludwig van Beethoven'}), false);
+  assert.equal(composerOnly({artists: 'Singer Name', album: 'Album', track: 'Song: Part 1'}), false);
+  assert.equal(composerOnly({artists: '', album: 'Beethoven: X', track: ''}), false);
+});
+
+function albumCore(albums) {
+  const calls = []; let items = [];
+  return {calls, services: {RoonApiBrowse: {
+    browse(o, cb) {
+      calls.push(o);
+      items = o.input ? [{title: 'Albums', hint: 'list', item_key: 'c'}] : albums.map(([title, subtitle], i) => ({title, subtitle, hint: 'list', item_key: 'a' + i}));
+      cb(false, {action: 'list', list: {title: 'x', count: items.length}});
+    },
+    load: (o, cb) => cb(false, {items})
+  }}};
+}
+
+test('performers come from the only album with the same title', async () => {
+  const core = albumCore([['Beethoven: Violin Concerto', '[[1|Example Violinist]], [[2|Ludwig van Beethoven]], [[3|Example Orchestra]]'], ['Other', 'Someone']]);
+  assert.equal(await albumPerformers(core, concerto), 'Example Violinist / Example Orchestra');
+  assert.deepEqual(core.calls.map(c => c.item_key), [undefined, 'c']); // no album or action is opened
+  assert.equal(core.calls.some(c => 'zone_or_output_id' in c), false);
+  const same = ['Beethoven: Violin Concerto', 'A'];
+  assert.equal(await albumPerformers(albumCore([same, same]), concerto), '');
+  assert.equal(await albumPerformers(albumCore([[same[0], 'Ludwig van Beethoven']]), concerto), '');
+});
+
+test('each album is searched once and only when performers are missing', async () => {
+  let searches = 0;
+  const find = performerCache(async () => { searches++; return 'Example Violinist'; });
+  assert.equal(find({}, concerto), '');
+  await new Promise(setImmediate);
+  assert.equal(find({}, concerto), 'Example Violinist');
+  assert.equal(find({}, {artists: 'Singer', album: 'Album', track: 'Song'}), '');
+  assert.equal(searches, 1);
 });

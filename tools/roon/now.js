@@ -1,11 +1,12 @@
 'use strict';
 
 // Shows what Roon is playing on a small page: for this computer only, or for the home network with --lan.
-// Read-only: the one Roon request made here is get_zones.
+// Read-only: get_zones, plus an album search when Roon shows a composer without performers.
 const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const { parseArgs } = require('node:util');
+const { openSession, openable, ALBUM_LABEL } = require('./probe');
 const path = require('node:path');
 
 const PORT = 8765;
@@ -24,6 +25,44 @@ function view(zones, wanted) {
       return {zone: zone.display_name, state: zone.state, track: clean(lines.line1), artists: clean(lines.line2),
         album: clean(lines.line3), position: position ?? null, length: length ?? null};
     });
+}
+
+const words = text => clean(text).normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+
+// "Ludwig van Beethoven" with an album or track named "Beethoven: ..." is a composer, not a performer.
+function composerOnly(row) {
+  if (!row.artists || /[\/,;&]/.test(row.artists)) return false;
+  const surname = words(row.artists).at(-1);
+  return [row.album, row.track].some(title => title.includes(':') && words(title.split(':')[0]).includes(surname));
+}
+
+// Names shown on the one album with this exact title. Several such albums, or none, give ''.
+async function albumPerformers(core, row) {
+  const session = openSession(core, 'search');
+  const found = await session.go({input: row.album, pop_all: true});
+  const category = (found.items || []).find(item => openable(item) && ALBUM_LABEL.test(item.title));
+  if (!category) return '';
+  const albums = (await session.go({item_key: category.item_key})).items || [];
+  const same = albums.filter(item => words(item.title).join(' ') === words(row.album).join(' '));
+  if (same.length !== 1) return '';
+  const composer = words(row.artists).join(' ');
+  return clean(same[0].subtitle).split(/\s*[\/,;&]\s*/).filter(name => name && words(name).join(' ') !== composer).join(' / ');
+}
+
+// Looks each album up once, in the background, so the page never waits for a search.
+function performerCache(lookup = albumPerformers) {
+  const known = new Map();
+  return (core, row) => {
+    if (!row.album || !composerOnly(row)) return '';
+    const key = JSON.stringify([row.album, row.artists]);
+    if (!known.has(key)) {
+      if (known.size >= 100) known.clear();
+      known.set(key, '');
+      lookup(core, row).then(names => known.set(key, names),
+        () => setTimeout(() => known.delete(key), 60000).unref());
+    }
+    return known.get(key);
+  };
 }
 
 function getZones(core) {
@@ -45,7 +84,9 @@ const PAGE = `<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="v
 const STYLE = `:root{color-scheme:light dark;font-family:system-ui,sans-serif}
 main{max-width:40rem;margin:3rem auto;padding:0 1.25rem}h1{font-size:1.1rem}
 article{border-top:1px solid #8886;padding:1.25rem 0}h2{font-size:1.6rem;margin:.3rem 0;overflow-wrap:anywhere}
+summary{cursor:pointer;padding:1rem 0;border-top:1px solid #8886}details h2{font-size:1.1rem}
 p{margin:.3rem 0;overflow-wrap:anywhere}.meta,.note{font-size:.9rem;opacity:.75}.note{margin-top:2rem}
+textarea.copy{position:fixed;top:0;opacity:0;font-size:16px}
 button{font:inherit;padding:.5rem .9rem;margin-top:.7rem}a{display:inline-block;margin-right:1rem}`;
 
 const SCRIPT = `'use strict';
@@ -54,24 +95,35 @@ const time = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart
 const states = {playing: '재생 중', loading: '불러오는 중', paused: '일시정지'};
 const status = document.getElementById('status'), box = document.getElementById('zones');
 let shown = '';
+async function copyText(text) {
+  if (navigator.clipboard) return navigator.clipboard.writeText(text);
+  // Browsers offer the clipboard API only on https or this computer, not on a home network address.
+  const area = el('textarea', text); area.readOnly = true; area.className = 'copy';
+  document.body.append(area); area.select(); area.setSelectionRange(0, text.length);
+  const done = document.execCommand('copy'); area.remove();
+  if (!done) throw new Error('copy');
+}
 async function refresh() {
   try {
     const data = await (await fetch('/now')).json();
     status.textContent = data.message;
-    const key = JSON.stringify(data.zones.map(z => [z.zone, z.track, z.artists, z.album]));
+    const key = JSON.stringify(data.zones.map(z => [z.zone, z.state === 'paused', z.track, z.artists, z.album, z.performers, z.composerOnly]));
     if (key !== shown) {
       shown = key;
-      box.replaceChildren(...data.zones.map(z => {
-        const text = [z.album, z.artists, z.track].filter(Boolean).join('\\n');
+      const open = box.querySelector('details')?.open;
+      const cards = data.zones.map(z => {
+        const text = [z.album, [z.artists, z.performers].filter(Boolean).join(' / '), z.track].filter(Boolean).join('\\n');
         const card = el('article', ''), copy = el('button', '감상 기록용으로 복사');
         copy.onclick = async () => {
           try {
-            await navigator.clipboard.writeText(text);
+            await copyText(text);
             copy.textContent = '복사했습니다';
           } catch { copy.textContent = '복사하지 못했습니다. 글자를 직접 선택해 주세요'; }
           setTimeout(() => { copy.textContent = '감상 기록용으로 복사'; }, 3000);
         };
         card.append(el('p', '', 'meta'), el('h2', z.track || '제목 표시 없음'), el('p', z.artists), el('p', z.album));
+        if (z.performers) card.append(el('p', '앨범 검색에서 찾은 연주자: ' + z.performers));
+        else if (z.composerOnly) card.append(el('p', 'Roon이 작곡가만 표시했습니다. 연주자는 감상에 직접 적어 주세요.', 'meta'));
         if (data.app) {
           const link = el('a', '감상 쓰기'), url = new URL(data.app);
           url.searchParams.set('now', text); link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer';
@@ -79,11 +131,18 @@ async function refresh() {
         }
         card.append(copy);
         return card;
-      }));
+      });
+      const playing = cards.filter((_, i) => data.zones[i].state !== 'paused'), paused = cards.filter((_, i) => data.zones[i].state === 'paused');
+      box.replaceChildren(...playing);
+      if (paused.length) {
+        const rest = el('details', ''); rest.open = open ?? !playing.length;
+        rest.append(el('summary', '일시정지한 곳 ' + paused.length), ...paused);
+        box.append(rest);
+      }
     }
     data.zones.forEach((z, i) => {
       const clock = z.position === null ? '' : ' · ' + time(z.position) + (z.length === null ? '' : ' / ' + time(z.length));
-      box.children[i].firstChild.textContent = z.zone + ' · ' + states[z.state] + clock;
+      box.querySelectorAll('article')[i].firstChild.textContent = z.zone + ' · ' + states[z.state] + clock;
     });
   } catch {
     status.textContent = '도구가 종료되었습니다. 터미널에서 다시 실행하세요.'; box.replaceChildren(); shown = '';
@@ -102,7 +161,7 @@ function hostNames(lan, interfaces = os.networkInterfaces(), name = os.hostname(
   return ['localhost', ...own, short, short + '.local'];
 }
 
-function createServer(currentCore, wanted, app = null, names = () => hostNames(false)) {
+function createServer(currentCore, wanted, app = null, names = () => hostNames(false), performers = performerCache()) {
   return http.createServer(async (req, res) => {
     const send = (code, type, body) => {
       res.writeHead(code, {'Content-Type': type + '; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
@@ -122,7 +181,7 @@ function createServer(currentCore, wanted, app = null, names = () => hostNames(f
     try {
       const all = await getZones(core);
       if (wanted && !all.some(z => [z.display_name, z.zone_id].includes(wanted))) return reply('지정한 구역을 찾지 못했습니다. 구역 이름을 확인하세요.');
-      const zones = view(all, wanted);
+      const zones = view(all, wanted).map(row => ({...row, composerOnly: composerOnly(row), performers: performers(core, row)}));
       reply(zones.length ? 'Roon에 연결되어 있습니다.' : '지금 재생 중인 곡이 없습니다.', zones);
     } catch {
       reply('Roon이 응답하지 않습니다. 잠시 후 다시 확인합니다.');
@@ -195,6 +254,7 @@ function meter(read = () => ({time: process.hrtime.bigint(), cpu: process.cpuUsa
 function main() {
   const options = parse(process.argv.slice(2));
   const Roon = require('node-roon-api');
+  const Browse = require('node-roon-api-browse');
   const Transport = require('node-roon-api-transport');
   const state = stateFile();
   let core = null;
@@ -203,12 +263,12 @@ function main() {
   server.listen(PORT, options.lan ? '0.0.0.0' : '127.0.0.1', () => {
     const roon = new Roon({
       extension_id: 'org.listeningcompanion.now-playing', display_name: 'Listening Companion Now Playing',
-      display_version: '0.1.0', publisher: 'Listening Companion', email: '', log_level: 'none',
+      display_version: '0.2.0', publisher: 'Listening Companion', email: '', log_level: 'none',
       get_persisted_state: state.load, set_persisted_state: state.save,
       core_paired: paired => { core = paired; }, core_unpaired: () => { core = null; },
       moo_onerror: connection => forgetFailed(roon, connection)
     });
-    roon.init_services({required_services: [Transport]});
+    roon.init_services({required_services: [Transport, Browse]});
     if (options.server) stayConnected(roon, options.server); else roon.start_discovery();
     const names = options.lan ? hostNames(true).filter(name => !['localhost', '127.0.0.1'].includes(name)) : ['localhost'];
     if (options.stats) {
@@ -219,7 +279,7 @@ function main() {
   });
 }
 
-module.exports = {view, createServer, stateFile, parse, hostNames, stayConnected, forgetFailed, meter};
+module.exports = {view, composerOnly, albumPerformers, performerCache, createServer, stateFile, parse, hostNames, stayConnected, forgetFailed, meter};
 if (require.main === module) {
   try { main(); } catch (error) { console.error(error.message); process.exitCode = 1; }
 }
