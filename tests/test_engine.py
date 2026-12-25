@@ -29,7 +29,7 @@ def entry(row, artist='Conductor', composer='Beethoven', aliases=('Symphony No. 
     return dict(album=row, lead=lead, search=search(artist, 'x'))
 
 
-def run(searches, scope, direction='비교', found=None, notes=(), include_heard=True, remaining=15, metadata=None, local=None, lengths=None):
+def run(searches, scope, direction='비교', found=None, notes=(), include_heard=True, remaining=15, metadata=None, local=None, lengths=None, **extra):
     request = dict(direction=direction, genre='클래식', goals=[], include_heard=include_heard)
     with music.discovery_budget() as trace, patch.object(music, 'remaining_discovery_time', return_value=remaining), \
             patch.object(music, 'work_recordings', side_effect=lambda term, artist, *_: found.get(artist, [])), \
@@ -39,7 +39,7 @@ def run(searches, scope, direction='비교', found=None, notes=(), include_heard
             patch.object(music, 'collection_metadata', side_effect=metadata or (lambda rows: list(rows.values()))), \
             patch.object(music, 'discover_album', side_effect=lambda title, artist, *_: found.get(artist, [])), \
             patch.object(music, 'release_track', return_value={}):
-        result = select_recordings(dict(scope=scope, searches=searches, summary=''), request, list(notes), [], {}, False,
+        result = select_recordings(dict(scope=scope, searches=searches, summary='', **extra), request, list(notes), [], {}, False,
                                    [], 0, [], '', '', lambda note: note['album'], local=local)
     return result, trace
 

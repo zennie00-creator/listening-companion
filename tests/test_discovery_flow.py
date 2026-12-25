@@ -50,7 +50,7 @@ class DiscoveryFlow(unittest.TestCase):
         original=self.store.save('note',dict(content='기존 합성 원문'))
         with patch('listening.music.ai_json',return_value={'searches':[dict(term='Jupiter', artist='Mackerras',option=1)]}):
             self.submit(app,'Mozart Jupiter album recommended by audiophiles','클래식')
-        next(w for w in app.button if w.label=='이 음반으로 감상 남기기').click().run()
+        app.button(key='pick_recommend_'+data['id']).click().run()
         content='총주 뒤에 남는 잔향과 현악 선율을 따로 들었다.\n'*100
         next(w for w in app.text_area if w.label=='감상').set_value(content)
         next(w for w in app.button if w.label=='감상 저장하기').click().run()

@@ -158,6 +158,29 @@ def claims_session(text):
                           r'(?:초기|후기|말년|만년|전성기)\S*\s*(?:녹음|연주)', text or '', re.I))
 
 
+def asks_period(direction):
+    """The recording has to be from some time. '서로 다른 시기의 녹음' asks for variety, which a single album cannot fail."""
+    return claims_session(direction) and bool(year_fits(direction, '1950') is not None
+                                              or re.search(r'(?:초기|후기|말년|만년|전성기)\S*\s*(?:\S+\s){0,4}?(?:녹음|연주)', direction))
+
+
+def year_fits(direction, year):
+    """The stated recording year meets the period in the request. None when the request gives no period that can be compared."""
+    exact = requested_years(direction)
+    if exact:
+        return year in exact
+    match = re.search(rf'({_YEAR}|(?<!\d)[2-9]0(?=\s*년대))\s*(년대)?\s*(?:년)?\s*(이후|부터|이전|까지)?', direction or '')
+    if not match:
+        return None
+    first = int(match[1]) + (1900 if len(match[1]) == 2 else 0)
+    last = first + (9 if match[2] else 0)
+    if match[3] in ('이후', '부터'):
+        return int(year) >= first
+    if match[3] in ('이전', '까지'):
+        return int(year) <= last if match[3] == '까지' else int(year) < first
+    return first <= int(year) <= last
+
+
 def undated_lead(search, title):
     """The plan proposed a dated recording, and the release found does not carry that year."""
     years = set(re.findall(_YEAR, search.get('albumTitle') or search['term'])) - set(re.findall(_YEAR, title or ''))

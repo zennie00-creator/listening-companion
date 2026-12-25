@@ -200,7 +200,7 @@ class ScreenTests(unittest.TestCase):
             self.assertEqual(['pick', 'other', 'other', 'other'], [a.get('direction') for a in albums])
             self.assertNotIn('3가지', self.result['plan']['summary'])
             self.assertIn('4장', self.result['plan']['summary'])
-            self.assertTrue(any('서로 다른 녹음으로 확인 4장' in c for c in self.captions))
+            self.assertTrue(any('실시간으로 확인한 적합 음반 4장' in c for c in self.captions))
 
     def test_another_composers_work_of_the_same_number_is_not_the_requested_one(self):
         coupling = 'Tchaikovsky: Piano Concerto No. 1, Op. 23 & Rachmaninoff: Piano Concerto No. 2, Op. 18'

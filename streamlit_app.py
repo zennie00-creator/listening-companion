@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, quote
 import streamlit as st
 from PIL import Image
-from listening.discovery import select_recordings
+from listening.discovery import album_counts, select_recordings
 from listening.query import search_terms, roon_text
 from listening.copy_button import copy_page
 from listening.auth import setting, valid_password, valid_secret_password
@@ -169,6 +169,8 @@ def render_candidate(album, key, choose=True, asked=None):
             if 'insteadOf' in album:
                 st.caption((f"AI가 제안한 {album['insteadOf']}의 음반은 카탈로그에서 확인하지 못했습니다. " if album['insteadOf'] else 'AI가 곡만 고르고 연주자는 적지 않았습니다. ')
                            + '같은 곡의 다른 연주를 대신 찾았습니다.')
+            if holds == 'match' and not album.get('reason'):
+                st.write('적합 근거 · 요청하신 곡이 실린 것을 ' + ('수록곡 제목' if album.get('matchedTrack') else '음반 제목') + '으로 확인했습니다.')
             if album.get('listeningPoint'):
                 st.write(album['listeningPoint'])
             evidence = album.get('recordingEvidence')
@@ -189,8 +191,14 @@ def render_candidate(album, key, choose=True, asked=None):
                     st.caption('이 판본의 요청 음향 특성은 독립 자료에서 확인하지 못했습니다.')
                 else:
                     st.caption('녹음 자료와 별개로 해당 스트리밍 마스터의 음질 및 내 시스템에서의 재생은 확인하지 않았습니다.')
-            if album.get('reason'):
-                st.write(('AI 청취 제안 · 음질 미검증 · ' if album.get('soundRequested') else 'AI 청취 제안 · ') + album['reason'])
+            if album.get('reason') or album.get('listen'):
+                cue = 'AI 청취 제안 · 음질 미검증 · ' if album.get('soundRequested') else 'AI 청취 제안 · '
+                if album.get('listen'):
+                    if album.get('reason'):
+                        st.write('AI가 고른 이유 · ' + album['reason'])
+                    st.write(cue + album['listen'])
+                else:
+                    st.write(cue + album['reason'])
                 if explanation.get('suggestion', {}).get('movement') == 'unconfirmed':
                     st.caption('제안에 나온 악장이 이 음반에 수록되어 있는지는 확인하지 않았습니다.')
             elif album.get('direction') != 'group' and not album.get('listeningPoint') and not album.get('soundRequested') and not album.get('referenceOnly'):
@@ -298,15 +306,10 @@ def discover(store, notes, api_key, model):
     if result:
         st.info(result['plan']['summary'])
         if result['albums']:
-            live_count = sum(a.get('catalogueOrigin') == 'live' for a in result['albums'])
-            st.caption(f"이번 카탈로그 조회 {live_count}장 · 기존 참고 자료 {len(result['albums']) - live_count}장")
+            st.caption(album_counts(result))
         if result['plan'].get('partial'):
             st.caption('AI의 제안이 시간 안에 끝나지 않아, 그때까지 받은 후보만 확인했습니다.')
         found = result.get('diagnostics', {})
-        doubtful = found.get('rejected', {}).get('session unknown', 0) + found.get('unconfirmed_sessions', 0)
-        if result['albums'] and 'confirmed' in found:
-            st.caption(f"서로 다른 녹음으로 확인 {found['confirmed']}장 · 녹음 세션 미확인 {doubtful}장"
-                       + (f" · 요청 조건 미확인 {found['unconfirmed_request']}장" if found.get('unconfirmed_request') else ''))
         if result['errors'] and not result['albums']:
             st.warning('검색의 일부 단계를 끝내지 못해 확인하지 못한 후보가 있습니다. 잠시 후 다시 시도해 주세요. 자세한 내용은 검색 과정 확인에 있습니다.')
         if result['plan'].get('clarification'):
@@ -337,7 +340,8 @@ def discover(store, notes, api_key, model):
             st.caption('현재 조건에서 확인한 후보만 표시합니다. 확인되지 않은 후보로 개수를 채우지 않습니다.')
         groups = {'close': '요청에 가까운 음악', 'step': '한 걸음 더', 'new': '새로운 방향',
                   'pick': 'AI 추천', 'other': '같은 곡의 다른 연주', None: '그 밖의 후보',
-                  'group': '제안에 나온 연주 단체의 다른 음반', 'session': '판본 비교 후보(녹음 세션 미확인)', 'unsure': '요청 조건 미확인 후보'}
+                  'group': '제안에 나온 연주 단체의 다른 음반', 'session': '판본 비교 후보(녹음 세션 미확인)', 'unsure': '요청 조건 미확인 후보',
+                  'condition': '요청한 녹음 시기 미확인 후보', 'alternative': '요청과 다른 연주자의 연주', 'reference': '참고 음반(앱의 기존 자료)'}
         if any(a.get('direction') in ('close', 'step', 'new') for a in result['albums']):
             st.caption('방향은 ' + ('이번 요청과 반영에 동의한 내 기록' if result.get('personalized') else '이번 요청만')
                        + '을 바탕으로 AI가 나눈 제안입니다.')
@@ -353,6 +357,12 @@ def discover(store, notes, api_key, model):
                     st.caption('AI가 적은 음반명은 카탈로그에서 확인하지 못해, 같은 연주 단체의 실제 음반을 대신 찾았습니다. 편성은 확인했지만 분위기 등 다른 조건과 맞는지는 확인하지 않았습니다.')
                 elif heading == 'session':
                     st.caption('위 음반과 연주자·작품이 같습니다. 다른 녹음인지 재발매인지 카탈로그로는 알 수 없어 확인된 추천 수에 넣지 않았습니다.')
+                elif heading == 'condition':
+                    st.caption('요청하신 시기의 녹음인지 카탈로그로는 확인되지 않아 추천 수에 넣지 않았습니다. 발매 연도는 녹음 연도의 근거가 아닙니다.')
+                elif heading == 'alternative':
+                    st.caption('요청하신 연주자의 음반이 아니어서 추천 수에 넣지 않았습니다.')
+                elif heading == 'reference':
+                    st.caption('이번 검색에서 찾은 음반이 아니라 앱에 저장된 자료입니다. 추천 수에 넣지 않았습니다.')
                 elif heading == 'unsure':
                     st.caption('요청하신 작품이나 편성인지 카탈로그 표기만으로는 알 수 없어 확인된 추천 수에 넣지 않았습니다.')
             render_candidate(album, 'recommend_' + album['id'], asked=asked_work(result.get('direction') or result['request']['direction']))

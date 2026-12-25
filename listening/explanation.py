@@ -9,6 +9,7 @@ from .verify import composers_named
 
 _VERDICT = re.compile(r'최고|탁월|우수|뛰어난|극찬|훌륭|명확하게\s*들리|잘\s*들리|\b(?:best|excellent|superb|outstanding)\b', re.I)
 _SOUND = re.compile(r'음질|녹음|음향|사운드|마스터|잔향|해상도|선명도|합성|\b(?:recording|sound|mastering)\b', re.I)
+GENERAL = '일반 듣기 안내 · '  # Built from the track title alone; it would fit any recording.
 _ROMAN = {'i': 1, 'ii': 2, 'iii': 3, 'iv': 4, 'v': 5, 'vi': 6}
 
 
@@ -83,26 +84,42 @@ def _movement(reason, track):
     return 'confirmed' if numeral and _ROMAN.get(numeral[1].lower()) in named else 'unconfirmed'
 
 
-def explain(album, reason, audio, orchestral):
-    """Return the card fields for one selected album without changing its identity."""
+_SPOT = re.compile(r'\d\s*악장|[〈<《]|피날레|도입|서주|첫머리|클라이맥스|종결|코다|주제|전개부|재현부|프레이즈|독주|솔로|악구|구절|\btheme\b')
+
+
+def listening_spot(listen, album):
+    """The plan's hint on where to listen in the composition. It may stand beside any performance of that composition,
+    so it is dropped when it names a performer, judges a sound, or points at no particular place."""
+    text = unrated(_supported(listen))
+    if not text or performers_in(text) or not _SPOT.search(text):
+        return ''
+    text = _voices(_same_composer(text, album), album)
+    return '' if _other_work(text, album.get('matchedTrack') or album['title']) else text
+
+
+def explain(album, reason, audio, orchestral, listen=None):
+    """Return the card fields for one selected album without changing its identity.
+
+    reason says why the album fits, listen where to listen. A plan without 'listen' mixed both in its reason."""
     track = album.get('matchedTrack') or ''
-    text = music.listening_cue(reason) if audio else unrated(_supported(reason))
+    spot = listening_spot(listen, album) if listen else ''
+    text = music.listening_cue(reason) if audio and listen is None else unrated(_supported(reason))
     text = _voices(_same_performers(_same_composer(text, album), album), album) if text else text
     if text and _other_work(text, track or album['title']):
         music.discovery_event('listening cue names another work', id=album['id'])
         text = ''
-    card = dict(album, reason=text)
+    card = dict(album, reason=text, listen=spot)
     evidence = album.get('recordingEvidence') or (music.recording_evidence(album) if audio else None)
     covers = music.evidence_covers_track(album, evidence) if evidence else None
     if audio:
         card['soundRequested'] = True
-        if track and not card.get('listeningPoint'):
-            card['listeningPoint'] = '청취 실험 · ' + music.track_experiment(track, orchestral)
+        if track and not spot and not card.get('listeningPoint'):
+            card['listeningPoint'] = GENERAL + music.track_experiment(track, orchestral)
         if evidence:
             card['recordingEvidence'] = evidence
 
-    elif not text and track:
-        card['listeningPoint'] = '들어 볼 점 · ' + music.track_experiment(track, orchestral)
+    elif track and not spot and (not text or listen is not None):
+        card['listeningPoint'] = GENERAL + music.track_experiment(track, orchestral)
 
     facts = [dict(kind='release', value=album['title'], source=album.get('provider', ''))]
     if track:
@@ -117,7 +134,7 @@ def explain(album, reason, audio, orchestral):
         unverified.append('sound')
     card['explanation'] = dict(
         facts=facts,
-        suggestion=dict(text=text, origin='ai', movement=_movement(text, track)) if text else
+        suggestion=dict(text=spot or text, origin='ai', movement=_movement(spot or text, track)) if spot or text else
         dict(text=card.get('listeningPoint', ''), origin='rule' if track else 'reference', movement=''),
         review_covers_track=covers, unverified=unverified + ['playback'])
     return card
