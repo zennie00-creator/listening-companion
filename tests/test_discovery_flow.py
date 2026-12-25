@@ -90,6 +90,20 @@ class DiscoveryFlow(unittest.TestCase):
             self.assertTrue(any(basis in w.value for w in app.caption))
             self.assertEqual(len(app.session_state['recommendations']['albums']), 4)
 
+    def test_roon_group_folds_the_rest_and_says_what_is_unverified(self):
+        app = self.start()
+        card = dict(id='itunes-us-1', title='T', artists='A', url='https://music.apple.com/us/album/1', provider='Apple Music')
+        with patch('listening.music.ai_json', return_value=dict(scope='discovery', searches=[dict(term='T', artist='A', albumTitle='T')])), \
+                patch('listening.music.discover_album', return_value=[card]):
+            self.submit(app, '뭘 들을지 모르겠어요.', '재즈')
+        self.assertFalse(any('Roon' in w.value for w in app.markdown))
+        app.session_state['recommendations']['local'] = [dict(title=f'R{i}', credits='C') for i in range(8)]
+        app.run()
+        self.assertFalse(app.exception)
+        self.assertTrue(any('소장 여부와 녹음 시기는 미확인' in w.value for w in app.caption))
+        self.assertTrue(any('2장 더 보기' in w.label for w in app.expander))
+        self.assertEqual(sum(w.value.startswith('R') for w in app.text), 8)
+
     def test_failure_then_identical_retry(self):
         app=self.start()
         direction='모차르트 주피터'

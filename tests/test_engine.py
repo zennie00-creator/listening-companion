@@ -235,12 +235,16 @@ class WideDiscoveryTests(unittest.TestCase):
         def seen(title, credits):
             return Candidate.browse_album(dict(item_key='k', title=title, subtitle=credits), 'now')
         local = [seen('Album 0', '[[4|Performer 0]]'), seen('Local', 'Someone'), seen('Local', 'Someone'), seen('No credit', '')]
-        result, _ = run(self.leads(), 'discovery', found=self.found(), local=local)
+        result, _ = run(self.leads(), 'discovery', found=self.found(), local={'q': local})
         self.assertEqual([(g['title'], g['ownership'], g['session']) for g in result['local']], [('Local', 'unverified', 'unverified')])
         self.assertEqual((len(result['albums']), result['diagnostics']['live']), (9, 9))
         without, _ = run(self.leads(), 'discovery', found=self.found())
         self.assertEqual([a['id'] for a in without['albums']], [a['id'] for a in result['albums']])
         self.assertEqual(without['local'], [])
+        many = {q: [seen(f'{q}{i}', 'Someone') for i in range(40)] for q in 'ab'}
+        result, _ = run(self.leads(), 'discovery', found=self.found(), local=many)
+        self.assertEqual([g['title'] for g in result['local'][:4]], ['a0', 'b0', 'a1', 'b1'])
+        self.assertEqual((len(result['local']), result['local'][1]['query']), (80, 'b'))
 
 
 class SlowPlanTests(unittest.TestCase):

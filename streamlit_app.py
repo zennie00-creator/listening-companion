@@ -274,10 +274,15 @@ def discover(store, notes, api_key, model):
         if result.get('local'):
             st.markdown('#### Roon에서 찾은 음반')
             st.caption('Roon 화면에 표시된 이름만 확인했습니다. 소장 여부와 녹음 시기는 미확인입니다.')
-            for item in result['local']:
-                with st.container(border=True):
-                    st.text(item['title'])
-                    st.text(item['credits'])
+            def show_local(items):
+                for item in items:
+                    with st.container(border=True):
+                        st.text(item['title'])
+                        st.text(item['credits'])
+            show_local(result['local'][:6])
+            if len(result['local']) > 6:
+                with st.expander(f"Roon에서 찾은 음반 {len(result['local']) - 6}장 더 보기"):
+                    show_local(result['local'][6:])
         changed = request != result.get('request')
         if changed:
             st.caption('선택이 바뀌었습니다. 아래는 이전 결과입니다. 발견하기를 눌러 갱신해 주세요.')

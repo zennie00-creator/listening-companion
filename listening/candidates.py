@@ -4,6 +4,7 @@ Empty fields mean the provider did not supply the value. A Browse display match 
 weaker than a release identity, so it can never carry a recording, work or session."""
 import re
 from dataclasses import dataclass, asdict
+from itertools import zip_longest
 from .identity import normalize, performer_key, performer_parts, soloists
 
 _LINK = re.compile(r'\[\[[^|\[\]]*\|([^\[\]]*)\]\]')  # Roon Browse prints [[id|Name]]
@@ -83,21 +84,25 @@ def _fewer_names(first, second):
     return bool(a and b) and (a <= b or b <= a) and bool(soloists(first.credits) & soloists(second.credits))
 
 
-def local_group(cards, observations, limit=6):
+def local_group(cards, observations):
     """Roon finds for their own section. They never enter the verified cards.
 
-    Albums already on a card are left out, and only displayed text is returned."""
+    observations maps each query to its album rows. Queries take turns, so the first
+    one cannot fill the top of the list. Albums already on a card are left out, and
+    only displayed text is returned."""
     shown = [Candidate.catalogue(card) for card in cards]
     group, seen = [], set()
-    for item in observations or []:
+    observations = observations or {}
+    turns = zip_longest(*([(query, row) for row in rows] for query, rows in observations.items()))
+    for query, item in (pair for turn in turns for pair in turn if pair):
         key = display_key(item)
         if (item.evidence != 'display' or not all(key) or key in seen
                 or any(key == display_key(card) or (key[0] == display_key(card)[0] and _fewer_names(card, item)) for card in shown)):
             continue
         seen.add(key)
-        group.append(dict(title=item.title, credits=item.credits, provider=item.provider,
+        group.append(dict(title=item.title, credits=item.credits, provider=item.provider, query=query,
                           observed_at=item.observed_at, ownership='unverified', session='unverified'))
-    return group[:limit]
+    return group
 
 
 def compare_local(candidates, observations):
