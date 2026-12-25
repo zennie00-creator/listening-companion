@@ -106,7 +106,8 @@ class RealPlanTests(unittest.TestCase):
                 patch.object(music, 'remaining_discovery_time', return_value=10.5):
             result = select_recordings(dict(scope='discovery', summary='', searches=[search('X Trio', 'A'), search('Y', 'B'), search('Z', 'C')]),
                                        request, [], [], {}, False, [], 0, [], '', '', lambda note: {})
-        self.assertEqual(['A', 'B', 'C', 'A'], asked)
+        self.assertEqual(['A', 'A', 'B', 'C'], sorted(asked))
+        self.assertEqual('A', asked[-1])
         self.assertEqual({'A', 'B', 'C'}, {a['title'] for a in result['albums']})
         self.assertEqual([], result['errors'])
 

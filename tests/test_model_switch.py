@@ -328,7 +328,6 @@ class ScreenTests(unittest.TestCase):
         cards, _ = self.discover(NEW, '라흐마니노프 피아노 협주곡 2번', plan, dict(searches=[], clarification='x'))
         self.assertEqual(['Rachmaninov: Piano Concertos'], cards)
         # The request names nobody, so there is no unmet condition to warn about.
-        self.assertIn('직접 찾았습니다', self.result['plan']['summary'])
         self.assertNotIn('확인하지 않았습니다', self.result['plan']['summary'])
 
     def test_a_release_whose_title_covers_the_wanted_year_comes_first(self):

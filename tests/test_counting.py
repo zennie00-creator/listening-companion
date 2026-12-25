@@ -141,7 +141,7 @@ class ConditionTests(unittest.TestCase):
         def row(ident, title):
             return dict(kind='song', trackName='Goldberg Variations, BWV 988: Aria', artistName='Glenn Gould', collectionName=title, collectionId=ident,
                         collectionViewUrl=f'https://music.apple.com/us/album/{ident}', collectionArtistName='Glenn Gould')
-        early, late = row(1, 'Goldberg Variations (1955 Recording)'), row(2, 'Goldberg Variations (1981 Recording)')
+        early, late = row(1, 'Bach: Goldberg Variations (1955 Recording)'), row(2, 'Bach: Goldberg Variations (1981 Recording)')
         lead = search('Glenn Gould', 'Bach Goldberg Variations', composer='Bach', workAliases=['Goldberg Variations', 'BWV 988'])
         asked = []
 
