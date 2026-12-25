@@ -60,6 +60,15 @@ CASES['sound-display-title'] = (*CASES['sound'][:2], [
 ])
 
 
+# Reconstructed from production QA credits and works; raw model JSON was unavailable.
+CASES['sound-multilingual'] = (*CASES['sound'][:2], [
+    dict(term=title, albumTitle=title, artist=artist)
+    for title, artist in [('Mahler: Symphony No. 2', '길버트 카플란'),
+                          ('Beethoven: Symphony No. 4', '카를로스 클라이버'),
+                          ('Mahler: Symphony No. 2', '이반 피셔')]
+])
+
+
 def run(case, live, profile=None, personalized=False):
     direction, genre, proposal = CASES[case]
     if proposal is None and not live:
@@ -70,6 +79,11 @@ def run(case, live, profile=None, personalized=False):
             env['OPENAI_API_KEY'] = 'fixture'
             plan = {'searches': proposal, 'summary':'합성 검색 계획'} if isinstance(proposal,list) else {'clarification':proposal,'searches':[]}
             def fixed_plan(key, model, instructions, payload):
+                if case == 'sound-multilingual':
+                    leads = proposal if not payload['round'] else [
+                        dict(term='Stravinsky Firebird', composer='Stravinsky', workAliases=['Firebird'],
+                             artist=credit) for credit in ('Georg Solti', 'Simon Rattle', 'Sergiu Celibidache')]
+                    return dict(scope='discovery', summary='합성 계획 · 운영 QA 재현', searches=leads)
                 if case == 'personal' and any('실내악' in n.get('sonicNotes','') for n in payload['notes']):
                     return {'searches':releases([('Appalachian Spring', 'Orpheus Chamber Orchestra',
                                                    '작은 편성에서 선율을 주고받는 대목을 들어보세요.')]),
@@ -89,7 +103,7 @@ def run(case, live, profile=None, personalized=False):
         result = app.session_state['recommendations'] if 'recommendations' in app.session_state else {}
         return dict(case=case, elapsed=round(time.monotonic()-started, 2),
                     trace=app.session_state['discovery_trace'] if 'discovery_trace' in app.session_state else [], profile=profile, personalized=personalized, model='live' if live else 'fixture', errors=[w.value for w in [*app.error,*app.exception,*app.warning]],
-                    info=[result['plan']['summary']] if result else [], cards=[{k:a.get(k) for k in ('id','title','artists','matchedTrack','matchedArtists','url','artwork','country','reason','basisIds','sourceNote','sources','releaseDate','catalogueOrigin','referenceOnly','recordingEvidence')} for a in result.get('albums',[])])
+                    info=[result['plan']['summary']] if result else [], cards=[{k:a.get(k) for k in ('metadata','provider','id','title','artists','matchedTrack','matchedArtists','url','artwork','country','reason','basisIds','sourceNote','sources','releaseDate','catalogueOrigin','referenceOnly','recordingEvidence','listeningPoint')} for a in result.get('albums',[])])
 
 
 def failures(result):
@@ -103,12 +117,21 @@ def failures(result):
         return problems
     if not cards or len({a['id'] for a in cards}) != len(cards):
         problems.append('Expected distinct verified releases')
-    if result['case'] in ('sound', 'sound-display-title', 'trio'):
+    if result['case'] in ('sound', 'sound-display-title', 'sound-multilingual', 'trio'):
         live_ids = {a['id'] for a in cards if a.get('catalogueOrigin') == 'live'}
         if len(live_ids) < 3:
             problems.append(f'Only {len(live_ids)} distinct catalogue results from this request; target 3')
         if result['elapsed'] > 30:
             problems.append('Discovery took more than 30 seconds')
+    if result['case'] == 'sound-multilingual':
+        for card in cards:
+            if not card.get('matchedTrack') or not card.get('listeningPoint'):
+                problems.append('Missing track evidence or listening experiment')
+        if result['model'] == 'fixture':
+            expected = ('symphony no. 2', 'symphony no. 4', 'firebird')
+            tracks = ' '.join((card.get('matchedTrack') or '').lower() for card in cards)
+            if not all(name in tracks for name in expected):
+                problems.append('Expected three distinct verified compositions in the reconstructed plan')
     if result['case'] == 'karajan-nine':
         if len(cards) < 2 or any(not a.get('matchedTrack') for a in cards):
             problems.append('Need two or more track-verified candidates for session comparison')

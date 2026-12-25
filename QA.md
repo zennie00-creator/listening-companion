@@ -82,3 +82,21 @@ python -m scripts.qa_storefronts results.jsonl
 | 카라얀 9번 | 원 녹음의 세션과 출처가 필요 | 실제 모델·세션 구분 미검증 |
 
 운영 화면은 앱 비밀번호 단계까지 확인했다. 실제 모델 테스트는 기존 승인 키가 연결된 격리 환경에서 위의 `--live-ai` 명령으로 진행한다. 운영 화면에서 수동으로 비교할 때는 ‘이번 요청을 감상 방향으로 저장’과 개인 원문 반영을 끈다. 이 버전에서는 ‘검색 과정 확인’과 ‘이번 카탈로그 조회’ 건수가 보인다. 이 표시만으로 정확한 배포 커밋을 단정할 수는 없다.
+
+### Roon 증거의 로컬 A/B
+
+읽기 전용 PoC 브랜치의 tools/roon/README.md에 따라 개발용 Mac에서 승인하세요. 로컬 저장에 동의한 경우에만 해당 폴더에서 다음을 실행하세요. 터미널에는 목록 선택이 필요하므로 tee로 로컬 사본을 만듭니다.
+
+```sh
+umask 077
+node probe.js "Mahler Symphony No. 2" "청음실" | tee ~/roon-probe.jsonl
+```
+
+추천 엔진 브랜치 루트에서 같은 검색 결과를 고정한 뒤 비교합니다. 앨범 목록 제목은 실제 표시값을 입력하세요.
+
+```sh
+python -m scripts.qa_discovery sound-multilingual > /tmp/discovery.jsonl
+python -m scripts.qa_roon /tmp/discovery.jsonl ~/roon-probe.jsonl --case sound-multilingual --album-list "Albums"
+```
+
+OFF/ON은 같은 요청·후보·순위를 사용합니다. 앨범 제목과 표시 크레디트가 양쪽에서 유일하게 대응할 때만 로컬 표시 일치를 표시합니다. 해당 판본·소장·취향·음질의 증거로 쓰지 않습니다. 실제 필드와 일치율을 독립 확인한 뒤 추천 순위 반영을 검토하세요. 파일은 로컬에서만 검토하고 종료 후 삭제할 수 있습니다.

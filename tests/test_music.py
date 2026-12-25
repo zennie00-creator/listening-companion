@@ -190,3 +190,31 @@ class DiscoveryQualityTests(unittest.TestCase):
                  for a, w in [('First', 'Alpha'), ('Second', 'Alpha'), ('Third', 'Beta')]]
         self.assertEqual(varied_searches(leads, True), [leads[0], leads[2], leads[1]])
         self.assertEqual(varied_searches(leads, False), leads)
+
+    def test_multilingual_catalogue_credit_and_recording_scope(self):
+        from listening.music import catalogue_credit, work_keys, classical_work
+        for name, expected in [('길버트 카플란', 'Gilbert Kaplan'), ('카를로스 클라이버', 'Carlos Kleiber'),
+                               ('이반 피셔', 'Iván Fischer')]:
+            self.assertEqual(catalogue_credit(dict(artist=name)),expected)
+        self.assertEqual(catalogue_credit(dict(artist='다른 지휘자',catalogueArtist='Another Conductor')), 'Another Conductor')
+        self.assertEqual(classical_work(dict(term='Mahler: Symphony No. 2')), ('Mahler',['Symphony No. 2']))
+        self.assertTrue(work_keys('Stravinsky',['Firebird']) & work_keys('Stravinsky',["L’Oiseau de feu Suite"]))
+        self.assertFalse(work_keys('Mahler',['Symphony No. 2']) & work_keys('Beethoven',['Symphony No. 2']))
+
+    @patch('requests.get')
+    def test_provider_outage_not_an_empty_search(self, get):
+        import requests
+        from listening.music import brainz_albums, discovery_budget, MusicError
+        get.return_value.status_code = 503
+        get.return_value.raise_for_status.side_effect = requests.HTTPError()
+        with discovery_budget(), self.assertRaisesRegex(MusicError,'503'):
+            brainz_albums('Test Album')
+
+    @patch('requests.get')
+    def test_listening_example_needs_release_id_and_full_performer_credit(self, get):
+        from listening.music import release_track, track_experiment
+        row = dict(kind='song', collectionId=42, trackName='Suite: Finale', artistName='Example Orchestra')
+        get.return_value.json.return_value={'results':[dict(row, collectionId=1), dict(row, artistName='Other Orchestra'),row]}
+        data = release_track({'id':'itunes-us-42'},'Example Orchestra')
+        self.assertEqual(data['matchedTrack'],row['trackName'])
+        self.assertIn(row['trackName'],track_experiment(data['matchedTrack']))
