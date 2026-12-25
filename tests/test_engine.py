@@ -35,7 +35,7 @@ def run(searches, scope, direction='비교', found=None, notes=(), include_heard
             patch.object(music, 'work_recordings', side_effect=lambda term, artist, *_: found.get(artist, [])), \
             patch.object(music, 'work_tracks', side_effect=lambda term, artist, *_: {a['id']: a for a in found.get(artist, [])}), \
             patch.object(music, 'collection_metadata', side_effect=metadata or (lambda rows: list(rows.values()))), \
-            patch.object(music, 'discover_album', side_effect=lambda title, artist, _: found.get(artist, [])), \
+            patch.object(music, 'discover_album', side_effect=lambda title, artist, *_: found.get(artist, [])), \
             patch.object(music, 'release_track', return_value={}):
         result = select_recordings(dict(scope=scope, searches=searches, summary=''), request, list(notes), [], {}, False,
                                    [], 0, [], '', '', lambda note: note['album'], local=local)
@@ -282,7 +282,7 @@ class SlowPlanTests(unittest.TestCase):
         self.assertEqual((plan['partial'], plan['scope'], plan['summary']), (True, 'discovery', '여러 방향'))
         found = {f'A{i}': [album(i + 1, f'T{i}', f'A{i}')] for i in range(9)}
         request = dict(direction='x', genre='', goals=[], include_heard=True)
-        with patch.object(music, 'discover_album', side_effect=lambda t, a, _: found[a]), music.discovery_budget():
+        with patch.object(music, 'discover_album', side_effect=lambda t, a, *_: found[a]), music.discovery_budget():
             result = select_recordings(plan, request, [], [], {}, False, [], 0, [], '', '', lambda n: {})
         self.assertEqual(len(result['albums']), 5)
         self.assertIn('plan time', result['diagnostics']['shortage'])

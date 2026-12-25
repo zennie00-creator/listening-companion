@@ -75,7 +75,7 @@ class DiscoveryFlow(unittest.TestCase):
         self.store.save('note', dict(content='합성 취향'))
         searches = [dict(term=f'T{i}', albumTitle=f'T{i}', artist=f'Artist {i}', direction=d)
                     for i, d in enumerate(('new', 'close', 'step', 'close'))]
-        def found(title, artist, lookup):
+        def found(title, artist, *_):
             return [dict(id='itunes-us-90' + title[1:], title=title, artists=artist, provider='Apple Music',
                          url='https://music.apple.com/us/album/90' + title[1:])]
         for enabled, basis in ((False, '이번 요청만'), (True, '동의한 내 기록')):
@@ -155,7 +155,7 @@ class DiscoveryFlow(unittest.TestCase):
             {'term':'Third','albumTitle':'Third','artist':'Third Conductor',
              'reason':'도입부 금관이 들어온 뒤 현악을 따라가 보세요.'},
         ]}
-        def resolve(title, artist, lookup):
+        def resolve(title, artist, *_):
             ident = {'Mahler 2':1707376711,'Mahler 5':199992897,'Other':900001,'Third':900002}[title]
             return [dict(id=f'itunes-us-{ident}',title=title,artists=artist,
                          url=f'https://music.apple.com/us/album/{ident}',provider='Apple Music')]

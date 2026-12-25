@@ -117,7 +117,7 @@ def verify_lead(search, lead, broad, audio, guide):
         found = sorted(music.work_recordings(search['term'], artist, lead['aliases'], lead['composer']),
                        key=lambda a: a['id'] not in guide)
     else:
-        found = music.discover_album(search.get('albumTitle') or search['term'], artist, live_catalogue)
+        found = music.discover_album(search.get('albumTitle') or search['term'], artist, live_catalogue, lead['composer'])
     verified = []
     for album in found:
         if (audio and not album.get('matchedTrack') and album.get('country') == 'US'
@@ -129,7 +129,7 @@ def verify_lead(search, lead, broad, audio, guide):
     return verified
 
 
-def _verdict(entry, pool, accepted, broad, excluded_ids, excluded_keys):
+def _verdict(entry, pool, accepted, broad, excluded_ids, excluded_keys, performances=False):
     """'' if this verified candidate may join the accepted cards, else the reason."""
     album, lead = entry['album'], entry['lead']
     ident = album_identity(album['id'])
@@ -150,6 +150,10 @@ def _verdict(entry, pool, accepted, broad, excluded_ids, excluded_keys):
     relation = shared_edition(keys, set().union(*(edition_keys(a['album']) for a in accepted)))
     if relation or any(album_identity(a['album']['id']) == ident for a in accepted):
         return 'session unknown' if relation == 'unknown' else 'same edition'
+    if any(music.same_coupling(album, other['album']) for other in accepted):
+        return 'same edition'
+    if performances and any(music.same_performers(album, other['album']) for other in accepted):
+        return 'same principal'
     if broad:
         names = soloists(album.get('matchedArtists') or album['artists'])
         for other in accepted:
@@ -167,7 +171,7 @@ def _works(entry):
     return entry['lead']['works'] | (work_keys(entry['lead']['composer'], [track]) if track else set())
 
 
-def choose(pool, broad, excluded_ids=(), excluded_keys=(), limit=TARGET, fill=False):
+def choose(pool, broad, excluded_ids=(), excluded_keys=(), limit=TARGET, fill=False, performances=False):
     """Pick cards from verified candidates, in order, at most one for each lead.
 
     Pure and prefix-stable: adding candidates never changes earlier choices.
@@ -179,13 +183,13 @@ def choose(pool, broad, excluded_ids=(), excluded_keys=(), limit=TARGET, fill=Fa
         if any(entry['lead'] is other['lead'] for other in accepted):
             spare.append(entry)
             continue
-        reason = _verdict(entry, pool, accepted, broad, excluded_ids, excluded_keys)
+        reason = _verdict(entry, pool, accepted, broad, excluded_ids, excluded_keys, performances)
         if reason:
             rejected.append((entry, reason))
         else:
             accepted.append(entry)
     for entry in spare if fill else ():
-        reason = _verdict(entry, pool, accepted, broad, excluded_ids, excluded_keys)
+        reason = _verdict(entry, pool, accepted, broad, excluded_ids, excluded_keys, performances)
         if reason:
             rejected.append((entry, reason))
         elif len(accepted) < limit:
@@ -343,7 +347,7 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
             pool.extend(dict(album=dict(album, sessionAsked=True) if dated_request or album.get('sessionClaimed')
                              or undated_lead(original, album.get('title')) else album,
                              lead=dict(lead) if 'named' in search else lead, search=search) for album in found)
-            accepted, rejected = choose(pool, broad, excluded_ids, excluded_keys, limit)
+            accepted, rejected = choose(pool, broad, excluded_ids, excluded_keys, limit, performances=open_work)
             for entry, reason in rejected:
                 if entry['lead'] is lead:
                     music.discovery_event('rejected', reason=REJECTIONS[reason], id=album_identity(entry['album']['id']))
@@ -389,7 +393,7 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
                                       '요청에 적은 연주자나 다른 조건과 맞는지는 확인하지 않았습니다.')
 
     if not broad and plan.get('scope') != 'exact_album':
-        before, accepted, rejected = len(accepted), *choose(pool, broad, excluded_ids, excluded_keys, limit if not open_work else max(len(accepted), TARGET), fill=True)
+        before, accepted, rejected = len(accepted), *choose(pool, broad, excluded_ids, excluded_keys, limit if not open_work else max(len(accepted), TARGET), fill=True, performances=open_work)
         for entry in accepted[before:]:
             music.discovery_event('accepted', origin=entry['album']['catalogueOrigin'], id=album_identity(entry['album']['id']))
         for entry, reason in rejected:
@@ -402,7 +406,7 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
         if not complete:
             shortage.append('release credits')
     albums, distinct = [], len(accepted)
-    extra = [] if broad else possible_sessions(accepted, rejected)
+    extra = [] if broad or open_work else possible_sessions(accepted, rejected)
     accepted = accepted + extra
     for index, entry in enumerate(accepted):
         if index >= distinct:

@@ -200,6 +200,25 @@ class ScreenTests(unittest.TestCase):
             self.assertIn('4장', self.result['plan']['summary'])
             self.assertTrue(any('확인한 음반은 4장' in c for c in self.captions))
 
+    def test_the_production_cards_with_a_composer_credit_and_the_same_release_twice(self):
+        apple = dict(id='itunes-us-1', provider='Apple Music', artists='Sviatoslav Richter',
+                     title='Rachmaninov: Piano Concerto No. 2 in C Minor, Op. 18 - Tchaikovsky: Piano Concerto No. 1 in B-Flat Minor, Op. 23')
+        brainz = dict(id='musicbrainz-1', provider='MusicBrainz', title='Rachmaninov: Piano Concerto no. 2 / Tchaikovsky: Piano Concerto no. 1',
+                      artists='Sergei Rachmaninoff, Peter Ilyich Tchaikovsky; Sviatoslav Richter, Stanisław Wisłocki, Herbert von Karajan')
+        def lookup(query, provider):
+            return [brainz] if provider == 'MusicBrainz' else []
+        self.assertEqual([], music.discover_album('Piano Concerto No. 2', 'Sergei Rachmaninoff', lookup))
+        self.assertEqual([brainz], music.discover_album('Piano Concerto No. 2', 'Sviatoslav Richter', lookup))
+        self.assertTrue(music.same_coupling(apple, brainz))
+        self.assertFalse(music.same_coupling(apple, dict(brainz, title='Rachmaninov: Piano Concerto no. 2')))
+        self.assertFalse(music.same_coupling(apple, dict(brainz, artists='Sergei Rachmaninoff; Van Cliburn')))
+        def by(credit):
+            return dict(matchedArtists=credit)
+        for one, two, same in (('Sviatoslav Richter & Stanislaw Wislocki', 'Sviatoslav Richter, Warsaw Philharmonic & Stanislaw Wislocki', True),
+                               ('Krystian Zimerman & Herbert von Karajan', 'Evgeny Kissin & Herbert von Karajan', False),
+                               ('Leonard Bernstein & Vienna Philharmonic', 'Leonard Bernstein & New York Philharmonic', False)):
+            self.assertEqual(same, music.same_performers(by(one), by(two)), one)
+
     def test_a_request_for_one_performer_is_not_filled_with_others(self):
         self.songs = [self.song(1, 'Yuja Wang & Los Angeles Philharmonic'), self.song(2, 'Vladimir Ashkenazy & London Symphony')]
         lead = dict(term='Rachmaninoff Piano Concerto No. 2', artist='Vladimir Ashkenazy', reason='', basisIds=[])

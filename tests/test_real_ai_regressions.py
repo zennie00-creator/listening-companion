@@ -81,7 +81,7 @@ class RealPlanTests(unittest.TestCase):
     def test_refused_lead_is_asked_once_more(self):
         asked = []
 
-        def refuse_once(title, artist, _):
+        def refuse_once(title, artist, *_):
             asked.append(title)
             if title == 'A' and asked.count('A') == 1:
                 raise music.CatalogueRefused('refused')
