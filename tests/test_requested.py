@@ -1,7 +1,7 @@
 """What the user's own words settle, before and after the model answers. No network."""
 import unittest
 
-from listening.requested import ambiguous_work, claims_session, named_work, recorded_year, requested_years, supported_reason, undated_lead, without_count
+from listening.requested import shares_disc, only_names_work, ambiguous_work, claims_session, named_work, recorded_year, requested_years, supported_reason, undated_lead, without_count
 
 
 class AmbiguousWorkTests(unittest.TestCase):
@@ -61,6 +61,23 @@ class RecordingYearTests(unittest.TestCase):
         self.assertEqual('', supported_reason('1961년 녹음입니다.', dated))
         for reason in ('피날레의 합창을 들어보세요.', '', None):
             self.assertEqual(reason, supported_reason(reason, release))
+
+    def test_a_request_that_names_only_the_work(self):
+        for text in ('라흐마니노프 피아노 협주곡 2번', '라흐마니노프 2번 피아노 협주곡 추천해줘', '라흐마니노프의 피아노 협주곡 제2번 음반을 추천해 주세요.',
+                     '베토벤 교향곡 5번 듣고 싶어요', 'Rachmaninoff Piano Concerto No. 2', '차이코프스키 바이올린 협주곡 1번'):
+            self.assertEqual(bool(named_work(text)), only_names_work(text), text)
+        self.assertTrue(only_names_work('라흐마니노프 피아노 협주곡 2번'))
+        for text in ('리히터의 라흐마니노프 피아노 협주곡 2번', '라흐마니노프 피아노 협주곡 2번 1959년 녹음', '라흐마니노프 피아노 협주곡 2번 Zimerman',
+                     '라흐마니노프 피아노 협주곡 2번과 3번', '느린 라흐마니노프 피아노 협주곡 2번', '라흐마니노프'):
+            self.assertFalse(only_names_work(text), text)
+
+    def test_other_music_on_the_disc_is_noticed_from_the_title(self):
+        work = ('Rachmaninoff', 'Piano Concerto No. 2')
+        for title in ('Rachmaninov: Piano Concerto No. 2 & Tchaikovsky: Piano Concerto No. 1', 'Rachmaninov: Piano Concertos Nos. 2 & 4',
+                      'Rachmaninov: Piano Concertos No. 1-4', 'Rachmaninov: Piano Concerto No. 2 & Symphonic Dances'):
+            self.assertTrue(shares_disc(title, work), title)
+        for title in ('Rachmaninoff: Piano Concerto No. 2 In C Minor, Op. 18', 'Rachmaninov: Piano Concerto No. 2 (Live)'):
+            self.assertFalse(shares_disc(title, work), title)
 
     def test_years_the_user_asks_for(self):
         self.assertEqual({'1962'}, requested_years('카라얀 1962년 베토벤 9번 녹음'))
