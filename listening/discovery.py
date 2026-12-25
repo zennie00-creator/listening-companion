@@ -561,8 +561,9 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
     resolve_twice(plan['searches'])
     if wanted_years and not accepted and not broad:
         # The first answer may hold only another year's album. Ask for the year itself.
-        resolve_twice([dict({k: v for k, v in s.items() if k not in ('editorialReference', 'recording')}, year=year)
-                       for s in plan['searches'][:2] if s.get('workAliases') for year in sorted(wanted_years)[:1]])
+        resolve_twice([dict({k: v for k, v in s.items() if k not in ('editorialReference', 'recording', *([] if s.get('workAliases') else ['albumTitle']))},
+                            term=re.sub(r'\s*\([^)]*\)', '', s['term']) or s['term'], year=year)
+                       for s in plan['searches'][:2] for year in sorted(wanted_years)[:1]])
 
     def resolve_groups(searches):
         """Plans often pair a real trio with an album title it never made. Look the group itself up."""

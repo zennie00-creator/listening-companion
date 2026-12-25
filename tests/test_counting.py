@@ -168,3 +168,11 @@ class ConditionTests(unittest.TestCase):
         result, _ = run([search('A', 'x', composer='Beethoven', workAliases=['Piano Concerto No. 5']), search('B', 'y', composer='Respighi', workAliases=['Pini di Roma'])],
                         'discovery', '협주곡과 관현악 추천', rows)
         self.assertEqual(['itunes-us-2'], [a['id'] for a in result['albums'] if a['catalogueOrigin'] == 'live'])
+
+    def test_a_summary_does_not_count_albums(self):
+        from listening.requested import without_count
+        self.assertEqual('말러는 뺐습니다.', without_count('후기 낭만 관현악 작품 3선입니다. 말러는 뺐습니다.'))
+
+    def test_the_finlandia_hymn_is_no_orchestral_work(self):
+        self.assertTrue(music.REDUCED.search('Finlandia-hymni'))
+        self.assertFalse(music.REDUCED.search('Finlandia, Op. 26'))

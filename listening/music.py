@@ -458,7 +458,7 @@ ALTERED = re.compile(r'\bslowed\b|\bsped\b|\b8d audio\b|nightcore|\blo-?fi\b|\bk
 # A reduction of an orchestral work. 'Arr. for Orchestra' is the opposite case.
 GROUP = re.compile(r"orch|philharmon|filarm|symphon|sinfon|kapelle|capella|cappella|camerata|academy|accademia|akademie|ensemble|musici|soloists|solisti|"
                    r"consort|collegium|concert|players|virtuosi|quartet|quatuor|quintet|trio|choir|chorus|chor\b|festival|opera|theat|society|band\b", re.I)
-REDUCED = re.compile(r'\b(?:two|2) pianos\b|\bpiano (?:duo|duet|version|reduction|transcription)\b|\bfour[- ]hands?\b|\btranscri(?:bed|ptions?)\b(?! for orch)|'
+REDUCED = re.compile(r'finlandia[- ]hymn|\b(?:two|2) pianos\b|\bpiano (?:duo|duet|version|reduction|transcription)\b|\bfour[- ]hands?\b|\btranscri(?:bed|ptions?)\b(?! for orch)|'
                      r'\b(?:arr(?:\.|anged)?|version) (?:by [^)]*?)?for (?!.{0,20}orch)|\bfor (?:solo )?(?:piano|organ|guitar|accordion)\b(?! (?:and|&) orch)', re.I)
 
 

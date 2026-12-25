@@ -118,7 +118,7 @@ def requested_count(direction):
 def without_count(summary):
     """The planner writes its summary before any album is looked up, so it cannot say how many there are."""
     parts = re.split(r'(?<=[.!?])\s+', summary or '')
-    counted = r'(?<![가-힣\d])(?:\d+|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*(?:가지|장|개|종|편|음반|앨범|녹음|연주)'
+    counted = r'(?<![가-힣\d])(?:\d+|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*(?:가지|장|개|종|편|선|음반|앨범|녹음|연주)'
     return ' '.join(part for part in parts if not re.search(counted, part))
 
 
