@@ -176,6 +176,35 @@ class ScreenTests(unittest.TestCase):
             self.assertNotIn('3가지', self.result['plan']['summary'])
             self.assertIn('3장', self.result['plan']['summary'])
 
+    def test_another_composers_work_of_the_same_number_is_not_the_requested_one(self):
+        coupling = 'Tchaikovsky: Piano Concerto No. 1, Op. 23 & Rachmaninoff: Piano Concerto No. 2, Op. 18'
+        def track(ident, name, artist, title):
+            return dict(self.song(ident, artist, title), trackName=name)
+        self.songs = [
+            track(1, 'Piano Concerto No. 1 in B-Flat Minor, Op. 23: I. Allegro', 'Van Cliburn & RCA Symphony Orchestra', coupling),
+            track(2, 'Piano Concerto No. 1 in F-Sharp Minor, Op. 1: I. Vivace', 'Krystian Zimerman & Boston Symphony', 'Rachmaninoff: Piano Concertos Nos. 1 & 2'),
+            track(3, 'Piano Concerto No. 1: I.', 'Lang Lang & Mariinsky Orchestra', 'Rachmaninoff & Tchaikovsky: Piano Concertos')]
+        def lead(artist):
+            return dict(term='Rachmaninoff Piano Concerto No. 1', artist=artist, reason='', basisIds=[])
+        plan = dict(summary='', scope='work_comparison', searches=[lead('Van Cliburn'), lead('Krystian Zimerman'), lead('Lang Lang')])
+        for model in (OLD, NEW):
+            self.discover(model, '라흐마니노프 피아노 협주곡 1번', plan, dict(searches=[], clarification='x'))
+            self.assertEqual(['Krystian Zimerman & Boston Symphony', 'Lang Lang & Mariinsky Orchestra'],
+                             [a['matchedArtists'] for a in self.result['albums']])
+            self.assertEqual(1, self.headings.count('Rachmaninoff: Piano Concerto No. 1'))
+            self.assertIn('Rachmaninoff & Tchaikovsky: Piano Concertos', self.headings)
+            self.assertEqual(1, sum('요청하신 곡인지 미확인' in text for text in self.captions))
+
+    def test_a_work_outside_the_shared_numbers_is_checked_too(self):
+        self.songs = [dict(self.song(1, 'Leonard Bernstein & New York Philharmonic', 'Mahler: Symphony No. 2 & Brahms: Symphony No. 2'),
+                           trackName='Symphony No. 2 in D Major, Op. 73: I. Allegro')]
+        self.rows = {'Mahler: Symphony No. 2 "Resurrection"': 'Gilbert Kaplan', 'Brahms: Symphony No. 2': 'Claudio Abbado'}
+        plan = dict(summary='', scope='work_comparison', searches=[
+            dict(term=title, artist=artist, reason='', basisIds=[]) for title, artist in self.rows.items()])
+        self.discover(NEW, '말러 교향곡 2번 부활', plan, dict(searches=[], clarification='x'))
+        self.assertEqual(['Gilbert Kaplan'], [a['artists'] for a in self.result['albums']])
+        self.assertIn('Mahler: Symphony No. 2', self.headings)
+
     def test_the_production_cards_with_a_composer_credit_and_the_same_release_twice(self):
         apple = dict(id='itunes-us-1', provider='Apple Music', artists='Sviatoslav Richter',
                      title='Rachmaninov: Piano Concerto No. 2 in C Minor, Op. 18 - Tchaikovsky: Piano Concerto No. 1 in B-Flat Minor, Op. 23')

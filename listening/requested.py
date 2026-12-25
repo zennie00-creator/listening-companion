@@ -1,6 +1,8 @@
 """What the request itself settles: which work it names and which recording period."""
 import re
 
+from .verify import composers_named
+
 _FORM = re.compile(r'교향곡|심포니|협주곡|콘체르토|소나타|사중주|삼중주|오중주|콰르텟|트리오|모음곡|랩소디|광시곡|발라드|스케르초|녹턴|야상곡|'
                    r'에튀드|연습곡|전주곡|왈츠|미사|서곡|작품\s*번호|symphon|concerto|sonata|quartet|trio|quintet|suite|rhapsod|ballade|scherzo|'
                    r'nocturne|prelude|waltz|\bop\b|\bk\s*\.?\s*\d|bwv', re.I)
@@ -78,8 +80,7 @@ def only_names_work(direction):
 
 def shares_disc(title, work):
     """The release title names music besides the requested work."""
-    composer = _SHARED[_LATIN.index(work[0])][0]
-    others = [name for name, _ in _SHARED if name != composer and re.search(name, title or '', re.I)]
+    others = composers_named(title) - {work[0]}
     forms = re.findall(r'concert[oi]|symphon(?:y|ies|ic)|sonata|quartet|rhapsod|variations|dances|preludes?|études?|etudes?|vocalise', title or '', re.I)
     return bool(others or len(forms) > 1 or re.search(r'\bnos\.?\s*\d|\bno\.?\s*\d+\s*(?:[-–&,]|and)\s*\d', title or '', re.I))
 
