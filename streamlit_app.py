@@ -15,7 +15,7 @@ from listening.experience import score_rows, IMPRESSIONS, DECISIONS, editorial_s
 from listening.music import (MusicError, apple_albums, brainz_albums, manual_album,
                               discover_album, edition_keys, plan_searches, photo_clues, normalize, work_recordings, recording_options,
                               discovery_budget, discovery_event, remaining_discovery_time, broad_discovery, varied_searches,
-                              performer_key, sound_requested, listening_cue, recording_evidence, broad_editorial_fallback)
+                              catalogue_credit, classical_work, work_keys, track_experiment, release_track, performer_key, sound_requested, listening_cue, recording_evidence, broad_editorial_fallback)
 
 st.set_page_config(page_title='Listening Companion', page_icon='🎧', layout='wide')
 st.markdown('''<style>
@@ -197,7 +197,7 @@ def _find_recommendations(store, notes, api_key, model, request, more):
              if not edition_keys(a) & excluded_keys}
     broad = not guide and broad_discovery(request['direction'], plan)
     audio = sound_requested(request['direction'], request['goals'])
-    artist_keys, credit_keys = set(), set()
+    artist_keys, credit_keys, selected_works = set(), set(), set()
 
     def live_catalogue(query, provider):
         return apple_albums(query) if provider == 'Apple Music' else brainz_albums(query)
@@ -209,28 +209,37 @@ def _find_recommendations(store, notes, api_key, model, request, more):
             if remaining_discovery_time() < 1:
                 errors.append('추천 검색 시간 한도에 도달했습니다. 확인된 후보만 표시합니다.')
                 break
-            artist_key = normalize(search['artist'])
+            artist = catalogue_credit(search)
+            composer, aliases = classical_work(search)
+            work = work_keys(composer, aliases or [search.get('albumTitle') or search['term']])
+            if broad and work & selected_works:
+                discovery_event('repeated composition', term=search['term'])
+                continue
+            artist_key = normalize(artist)
             if broad and artist_key in artist_keys:
                 discovery_event('repeated principal', artist=search['artist'])
                 continue
             try:
                 discovery_event('lead', term=search['term'], artist=search['artist'],
                                 title=search.get('albumTitle'), aliases=search.get('workAliases', []))
-                if broad and 'editorialReference' in search:
+                if not artist and broad:
+                    discovery_event('unresolved catalogue credit', artist=search['artist'])
+                    continue
+                if broad and 'editorialReference' in search and not aliases:
                     # Dated references are applied only after live leads have run.
                     discovery_event('editorial lead deferred')
                     continue
-                elif 'editorialReference' in search:
+                elif not broad and 'editorialReference' in search:
                     candidates = [search['editorialReference']]
                 elif 'recording' in search:
                     candidates = [search['recording']]
-                elif search.get('workAliases'):
-                    tracks = work_recordings(search['term'], search['artist'], search['workAliases'], search.get('composer', ''))
+                elif aliases:
+                    tracks = work_recordings(search['term'], artist or search['artist'], aliases, composer)
                     candidates = sorted(tracks, key=lambda a: a['id'] not in guide)
                 elif search.get('albumTitle'):
-                    candidates = discover_album(search['albumTitle'], search['artist'], live_catalogue)
+                    candidates = discover_album(search['albumTitle'], artist or search['artist'], live_catalogue)
                 else:
-                    candidates = discover_album(search['term'], search['artist'], live_catalogue)
+                    candidates = discover_album(search['term'], artist or search['artist'], live_catalogue)
                 # If the catalogue also lists an excluded pressing, keep that
                 # performance out of the comparison even under another release ID.
                 excluded_credits = {normalize(a.get('matchedArtists') or a['artists']) for a in candidates
@@ -244,6 +253,14 @@ def _find_recommendations(store, notes, api_key, model, request, more):
                     if keys & excluded_keys or any(a['id'] == album['id'] for a in albums) or (broad and credit and credit in credit_keys):
                         discovery_event('duplicate edition or performer')
                         continue
+                    if (audio and not album.get('matchedTrack') and album.get('country') == 'US'
+                            and album.get('provider') == 'Apple Music' and not album.get('referenceOnly')):
+                        album = dict(album, **release_track(album, artist))
+                    verified_work = work_keys(composer, [album['matchedTrack']]) if album.get('matchedTrack') else set()
+                    if broad and verified_work & selected_works:
+                        discovery_event('same verified work', id=ident)
+                        continue
+                    selected_works.update(work | verified_work)
                     excluded_keys.update(keys)
                     artist_keys.add(artist_key)
                     credit_keys.add(credit)
@@ -251,6 +268,8 @@ def _find_recommendations(store, notes, api_key, model, request, more):
                                      reason=listening_cue(search['reason']) if audio else search['reason'])
                     if audio:
                         candidate['soundRequested'] = True
+                        if candidate.get('matchedTrack') and not candidate.get('listeningPoint'):
+                            candidate['listeningPoint'] = '청취 실험 · ' + track_experiment(candidate['matchedTrack'])
                         evidence = recording_evidence(candidate)
                         if evidence:
                             candidate['recordingEvidence'] = evidence
@@ -267,7 +286,7 @@ def _find_recommendations(store, notes, api_key, model, request, more):
         tried = ', '.join(s['artist'] + ' / ' + s['term'] for s in plan['searches'])
         direction = request['direction'] + '\n같은 조건에서 앞서 검색한 다음 음반 이외의 후보를 골라주세요: ' + tried
         if broad:
-            direction += '\n다른 지휘자·연주자·악단을 우선해 주세요.'
+            direction += '\n앞서 시도한 작품을 제외하고 서로 다른 작품을 하나씩 제시하세요. 같은 작품의 모음곡과 전곡은 한 작품으로 셉니다. 지휘자·악단도 바꿔 주세요.'
         try:
             discovery_event('supplemental plan requested')
             alternatives = plan_searches(api_key, model, direction, request['genre'], request['goals'], history,

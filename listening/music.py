@@ -294,6 +294,86 @@ def collection_metadata(albums):
     return [verified[key] for key in albums if key in verified]
 
 
+# Authority spellings for localized credits used by the editorial catalogue.
+# Unknown localized names need a separate canonical credit from the planner.
+_CREDIT_ALIASES = {
+    '길버트 카플란': 'Gilbert Kaplan', '카를로스 클라이버': 'Carlos Kleiber',
+    '이반 피셔': 'Iván Fischer', '사이먼 래틀': 'Simon Rattle',
+    '게오르그 솔티': 'Georg Solti', '세르지우 첼리비다케': 'Sergiu Celibidache',
+}
+
+
+def catalogue_credit(search):
+    principal = re.split(r'\s+·\s+', search['artist'])[0].strip()
+    if not re.search('[가-힣]', principal):
+        return principal
+    canonical = _CREDIT_ALIASES.get(principal) or search.get('catalogueArtist')
+    if isinstance(canonical, str) and canonical.strip() and not re.search('[가-힣]', canonical):
+        return canonical.strip()[:160]
+    return ''
+
+
+def classical_work(search):
+    composer = search.get('composer', '')
+    aliases = search.get('workAliases', [])
+    if aliases:
+        return composer, aliases
+    # An individual numbered work can be verified even without planner aliases.
+    title = search.get('albumTitle') or search['term']
+    match = re.match(r'^([^:]+):\s*((?:symphony|piano concerto|violin concerto|piano sonata)\s+no[.]?\s*\d+)\b', title, re.I)
+    if match:
+        return match[1].strip(), [match[2]]
+    return composer, []
+
+
+def work_keys(composer, names):
+    keys = set()
+    for name in names:
+        prefix, separator, rest = name.partition(':')
+        if separator and composer and contains_name(prefix, composer):
+            name = rest
+        stem = re.split(r'[:(]', name)[0]
+        stem = re.sub(r"l[’']oiseau de feu|불새|(?:the )?firebird", 'Firebird', stem, flags=re.I)
+        stem = re.split(r'\b(?:suite|ballet|in [a-g]\b|op\.)', stem, flags=re.I)[0]
+        words = catalogue_words(stem)
+        if words:
+            keys.add((normalize(composer), ''.join(words)))
+    return keys
+
+
+def track_experiment(track):
+    if re.search(r'duet|chorus|choral|gesang', track, re.I):
+        task = '목소리가 들어오는 지점의 앞뒤를 반복해, 반주 현악의 선율을 계속 따라갈 수 있는지 같은 음량에서 비교해 보세요.'
+    elif re.search(r'carillon|bell|glocken', track, re.I):
+        task = '종소리처럼 짧게 울리는 음을 찾아, 첫 타격의 윤곽과 다음 음 아래로 남는 울림을 따로 들어 보세요.'
+    elif re.search(r'finale|danse|dance|allegro|scherzo', track, re.I):
+        task = '짧은 리듬이 반복되는 구간을 골라 첫 번째에는 현의 시작음을, 두 번째에는 타격 직후 남는 소리를 따라가 보세요.'
+    elif re.search(r'adagio|andante|lento|berceuse', track, re.I):
+        task = '한 프레이즈가 끝나는 지점에서 음량을 그대로 두고, 현의 끝음과 공간에 남는 소리를 구분해 보세요.'
+    else:
+        task = '음이 겹치는 한 구절을 두 번 듣고, 한 번은 현의 리듬을, 다음에는 짧은 음이 사라지는 시간을 따라가 보세요.'
+    return f'〈{track}〉 — {task}'
+
+
+def release_track(album, artist):
+    """Select a credited example track from this exact release for an album-level lead."""
+    import requests
+    ident = album_identity(album['id'])
+    try:
+        response = catalogue_get('https://itunes.apple.com/lookup',
+                                 params={'country': 'us', 'entity': 'song', 'id': ident},
+                                 timeout=discovery_timeout(15, 4))
+        response.raise_for_status()
+        rows = response.json()['results']
+    except (requests.RequestException, KeyError, ValueError, TypeError, MusicError):
+        return {}
+    for row in rows:
+        if (row.get('kind') == 'song' and str(row.get('collectionId')) == ident
+                and row.get('trackName') and contains_name(row.get('artistName') or '', artist)):
+            return dict(matchedTrack=row['trackName'], matchedArtists=row['artistName'])
+    return {}
+
+
 def work_recordings(term, artist, aliases, composer=''):
     query = term if normalize(artist) in normalize(term) else f'{term} {artist}'
     queries = [query]
@@ -302,6 +382,12 @@ def work_recordings(term, artist, aliases, composer=''):
         alternative = f'{composer} {nickname} {artist}'
         if normalize(alternative) != normalize(query):
             queries.append(alternative)
+
+    # Omit given names during retrieval only. Validate the full credit below.
+    if composer and len(catalogue_words(artist)) > 1:
+        short = f'{composer} {aliases[0]} {artist.split()[-1]}'
+        if normalize(short) not in {normalize(q) for q in queries}:
+            queries.append(short)
 
     # A nickname can belong to another work (e.g. Holst's Jupiter).
     numbered = [name for name in aliases if any(c.isdigit() for c in name)]
@@ -332,6 +418,7 @@ def brainz_albums(query):
     if state and state['brainz_failed']:
         raise MusicError('MusicBrainz에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.')
     attempts = 1 if state else 3
+    response = None
     try:
         for attempt in range(attempts):
             response = catalogue_get('https://musicbrainz.org/ws/2/release/', params={'query': query, 'fmt': 'json', 'limit': 8},
@@ -348,6 +435,8 @@ def brainz_albums(query):
     except (requests.RequestException, ValueError):
         if state:
             state['brainz_failed'] = True
+        if response is not None and response.status_code == 503:
+            raise MusicError('MusicBrainz 일시 장애 (HTTP 503). 이 공급자의 후보 확인을 보류합니다.') from None
         raise MusicError('MusicBrainz에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.') from None
     result = []
     for row in rows:
@@ -434,6 +523,10 @@ def plan_searches(key, model, direction, genre, goals, notes, round_index=0, exc
         'Do not assert a venue, engineer, recording quality or critical opinion. '
         'editorialReferenceHints contains optional numbered catalogue titles and credits with independent editorial material available inside the app. '
         'For broad discovery prioritize independent, searchable leads outside the reference list. '
+        'For US searches supply catalogueArtist in official Latin-script spelling whenever artist is localized. '
+        'Provide the composer surname and workAliases in US track-list spelling. For broad orchestral discovery '
+        'each lead must target a different composition, including in supplemental plans. Suites, translations '
+        'and alternate performances of the same ballet occupy one slot. '
         'Use one principal credit in the catalogue language; keep artist and title in separate fields. '
         'When an exact listed reference is relevant, return its editorialOption number, the corresponding albumTitle and artist exactly as listed. '
         'Use the hints as leads only when relevant, not proof of sound quality. Never invent a source. '
@@ -477,6 +570,8 @@ def plan_searches(key, model, direction, genre, goals, notes, round_index=0, exc
             continue
         searches.append({'term': search['term'][:160], 'artist': search['artist'][:160], 'reason': str(search.get('reason', ''))[:400],
                          'basisIds': list(dict.fromkeys(v for v in (search.get('basisIds') or []) if isinstance(v, str) and v in valid_ids)) if isinstance(search.get('basisIds'), list) else []})
+        if isinstance(search.get('catalogueArtist'), str):
+            searches[-1]['catalogueArtist'] = search['catalogueArtist'][:160]
         title = search.get('albumTitle')
         if isinstance(title, str) and title.strip():
             searches[-1]['albumTitle'] = title.strip()[:160]
