@@ -20,6 +20,7 @@ from scripts.qa_discovery import CASES, run  # noqa: E402
 
 PLAN = ('wide-orchestral', 'wide-jazz', 'trio', 'sound', 'karajan-nine', 'missing')
 PRICES = {'gpt-4.1-mini': (.40, 1.60), 'gpt-6-luna': (.10, .50)}  # USD per million tokens, 2026-12-25.
+IMAGE_TOKENS = 5000
 ENDPOINT = 'https://api.openai.com/v1/responses'
 
 
@@ -45,7 +46,9 @@ class Meter:
         body = dict(kwargs['json'])
         price = PRICES[body['model']]
         # One token for each character is above the real count for this prompt.
-        ceiling = (len(json.dumps(body['input'], ensure_ascii=False)) * price[0]
+        # An image is not counted by its encoded length; IMAGE_TOKENS is an estimate.
+        text, images = re.subn(r'data:image/[^"]*', '', json.dumps(body['input'], ensure_ascii=False))
+        ceiling = ((len(text) + images * IMAGE_TOKENS) * price[0]
                    + body['max_output_tokens'] * price[1]) / 1e6
         if len(self.rows) >= self.limit or self.spent() + ceiling > self.dollars:
             raise CallLimit('The approved limit is reached')
@@ -60,19 +63,27 @@ class Meter:
         if not response.ok:
             row['error'] = response.text[:300]
         self.save()
-        lines = response.iter_lines
+        lines, read = response.iter_lines, response.json
+
+        def record(reply, end):
+            usage = reply.get('usage') or {}
+            row.update(usage=usage, end=end, seconds=round(time.monotonic() - started, 2))
+            if usage:
+                row['cost'] = (usage['input_tokens'] * price[0] + usage['output_tokens'] * price[1]) / 1e6
+            self.save()
+
+        def metered_json(*args, **options):
+            reply = read(*args, **options)
+            record(reply, reply.get('status'))
+            return reply
 
         def metered(*args, **options):
             for line in lines(*args, **options):
                 if line.startswith(b'data:') and re.search(rb'"type"\s*:\s*"response\.(completed|incomplete|failed)"', line):
                     done = json.loads(line[5:])
-                    usage = done.get('response', {}).get('usage') or {}
-                    row.update(usage=usage, end=done['type'], seconds=round(time.monotonic() - started, 2))
-                    if usage:
-                        row['cost'] = (usage['input_tokens'] * price[0] + usage['output_tokens'] * price[1]) / 1e6
-                    self.save()
+                    record(done.get('response', {}), done['type'])
                 yield line
-        response.iter_lines = metered
+        response.iter_lines, response.json = metered, metered_json
         return response
 
 

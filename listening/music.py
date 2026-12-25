@@ -459,6 +459,12 @@ def brainz_albums(query):
     return result
 
 
+# These models reason by default, and that counts towards max_output_tokens: a
+# reply can be used up before any JSON is written. Listed by exact name because
+# other models refuse the setting or this value.
+REASONING_EFFORT = {'gpt-6-luna': 'none'}
+
+
 def partial_plan(text):
     """The complete searches in a JSON plan that was cut off, or None.
 
@@ -539,6 +545,8 @@ def ai_json(key, model, instructions, content, image=None):
     body = {'model': model, 'store': False,
                   'input': [{'role': 'developer', 'content': instructions}, {'role': 'user', 'content': message}],
                   'text': {'format': {'type': 'json_object'}}, 'max_output_tokens': 2600}
+    if model in REASONING_EFFORT:
+        body['reasoning'] = {'effort': REASONING_EFFORT[model]}
     try:
         if _DISCOVERY.get() is not None and not image:
             return _streamed_plan(body, headers, discovery_timeout(40, 20))

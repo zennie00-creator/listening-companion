@@ -160,6 +160,23 @@ class DiscoveryQualityTests(unittest.TestCase):
         self.assertEqual(broad_editorial_fallback(direction,'재즈',[],plan),[])
         self.assertEqual(broad_editorial_fallback(direction,'클래식',[],dict(scope='work_comparison',searches=plan['searches'])),[])
 
+    @patch('requests.post')
+    def test_reasoning_is_set_only_for_models_that_need_it(self, post):
+        from listening.music import photo_clues, plan_searches
+        post.return_value.ok = True
+        def reply(value):
+            post.return_value.json.return_value = {'output': [{'content': [{'type': 'output_text', 'text': json.dumps(value)}]}]}
+        def sent():
+            return post.call_args.kwargs['json']
+        for model, reasoning in (('gpt-4.1-mini', None), ('gpt-6-luna', {'effort': 'none'})):
+            reply(dict(scope='discovery', searches=[dict(term='Kind of Blue', artist='Miles Davis')]))
+            plan_searches('test', model, '재즈 음반', '재즈', [], [])
+            self.assertEqual((model, reasoning), (sent()['model'], sent().get('reasoning')))
+            reply(dict(query='Kind of Blue Miles Davis', clues=''))
+            photo_clues('test', model, (b'image', 'image/jpeg'))
+            self.assertEqual((model, reasoning), (sent()['model'], sent().get('reasoning')))
+            self.assertEqual('input_image', sent()['input'][1]['content'][1]['type'])
+
     @patch('listening.music.ai_json')
     def test_editorial_option_uses_number_title_and_credit_not_ai_url(self, planner):
         from listening.music import editorial_reference_hints, plan_searches
