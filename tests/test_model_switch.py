@@ -152,6 +152,64 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual([], self.discover(NEW, '모차르트 교향곡 99번의 특정 녹음.', ask)[0])
         self.assertTrue(self.result['plan']['clarification'])
 
+    def song(self, ident, artist, title='Rachmaninoff: Piano Concertos Nos. 2 & 3', date='1990-01-01'):
+        return dict(kind='song', trackName='Piano Concerto No. 2 in C Minor, Op. 18: I. Moderato', collectionId=ident,
+                    collectionName=title, artistName=artist, releaseDate=date)
+
+    def test_a_named_work_is_found_on_a_combined_album_and_filled_to_three(self):
+        self.songs = [self.song(1, 'Yuja Wang & Los Angeles Philharmonic'), self.song(2, 'Vladimir Ashkenazy & London Symphony'),
+                      self.song(3, 'Krystian Zimerman & Boston Symphony'), self.song(4, 'Lang Lang & Mariinsky Orchestra')]
+        # What gpt-4.1-mini sent in production: no workAliases, and a count in the summary.
+        plan = dict(summary='라흐마니노프 피아노 협주곡 2번의 추천 앨범 3가지입니다.', scope='work_comparison', searches=[
+            dict(term='Rachmaninoff: Piano Concerto No. 2', artist='Vladimir Ashkenazy', reason='', basisIds=[])])
+        for model in (OLD, NEW):
+            self.discover(model, '라흐마니노프 피아노 협주곡 2번', plan, dict(searches=[], clarification='x'))
+            albums = self.result['albums']
+            self.assertEqual(3, len(albums))
+            self.assertIn('Ashkenazy', albums[0]['matchedArtists'])
+            self.assertEqual([None, True, True], [a.get('lookedUp') for a in albums])
+            self.assertNotIn('3가지', self.result['plan']['summary'])
+            self.assertIn('3장', self.result['plan']['summary'])
+
+    def test_the_production_cards_with_a_composer_credit_and_the_same_release_twice(self):
+        apple = dict(id='itunes-us-1', provider='Apple Music', artists='Sviatoslav Richter',
+                     title='Rachmaninov: Piano Concerto No. 2 in C Minor, Op. 18 - Tchaikovsky: Piano Concerto No. 1 in B-Flat Minor, Op. 23')
+        brainz = dict(id='musicbrainz-1', provider='MusicBrainz', title='Rachmaninov: Piano Concerto no. 2 / Tchaikovsky: Piano Concerto no. 1',
+                      artists='Sergei Rachmaninoff, Peter Ilyich Tchaikovsky; Sviatoslav Richter, Stanisław Wisłocki, Herbert von Karajan')
+        def lookup(query, provider):
+            return [brainz] if provider == 'MusicBrainz' else []
+        self.assertEqual([], music.discover_album('Piano Concerto No. 2', 'Sergei Rachmaninoff', lookup))
+        self.assertEqual([brainz], music.discover_album('Piano Concerto No. 2', 'Sviatoslav Richter', lookup))
+        self.assertTrue(music.same_coupling(apple, brainz))
+        self.assertFalse(music.same_coupling(apple, dict(brainz, title='Rachmaninov: Piano Concerto no. 2')))
+        self.assertFalse(music.same_coupling(apple, dict(brainz, artists='Sergei Rachmaninoff; Van Cliburn')))
+        def by(credit):
+            return dict(matchedArtists=credit)
+        for one, two, same in (('Sviatoslav Richter & Stanislaw Wislocki', 'Sviatoslav Richter, Warsaw Philharmonic & Stanislaw Wislocki', True),
+                               ('Krystian Zimerman & Herbert von Karajan', 'Evgeny Kissin & Herbert von Karajan', False),
+                               ('Leonard Bernstein & Vienna Philharmonic', 'Leonard Bernstein & New York Philharmonic', False)):
+            self.assertEqual(same, music.same_performers(by(one), by(two)), one)
+
+    def test_a_request_for_one_performer_is_not_filled_with_others(self):
+        self.songs = [self.song(1, 'Yuja Wang & Los Angeles Philharmonic'), self.song(2, 'Vladimir Ashkenazy & London Symphony')]
+        lead = dict(term='Rachmaninoff Piano Concerto No. 2', artist='Vladimir Ashkenazy', reason='', basisIds=[])
+        for scope, leads in (('artist_focus', [lead]), ('work_comparison', [lead, lead])):
+            plan = dict(summary='', scope=scope, searches=leads)
+            self.discover(OLD, '아쉬케나지의 라흐마니노프 피아노 협주곡 2번', plan, dict(searches=[], clarification='x'))
+            self.assertEqual(1, len(self.result['albums']), scope)
+
+    def test_a_remix_credited_to_the_composer_is_not_a_recording_of_the_work(self):
+        rows = [self.song(1, 'CJ MAR & Sergei Rachmaninoff'), self.song(2, 'Sergei Rachmaninoff & Philadelphia Orchestra')]
+        with patch('listening.music.apple_search', return_value=rows), \
+                patch('listening.music.collection_metadata', side_effect=lambda found: list(found.values())):
+            self.assertEqual(['itunes-us-2'], [a['id'] for a in music.catalogue_recordings('Rachmaninoff', 'Piano Concerto No. 2')])
+
+    def test_both_failing_catalogues_are_named(self):
+        def lookup(query, provider):
+            raise MusicError(provider + ' 실패')
+        with self.assertRaisesRegex(MusicError, 'Apple Music 실패 MusicBrainz 실패'):
+            music.discover_album('x', 'y', lookup)
+
     def test_a_named_work_is_looked_up_when_no_proposed_performer_is_found(self):
         self.songs = [dict(kind='song', trackName='Piano Concerto No. 2 in C Minor, Op. 18: I. Moderato', collectionId=7,
                            collectionName='Rachmaninov: Piano Concertos', artistName='Vladimir Ashkenazy & London Symphony Orchestra')]

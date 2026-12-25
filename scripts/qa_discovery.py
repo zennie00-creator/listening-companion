@@ -83,7 +83,7 @@ def run(case, live, profile=None, personalized=False):
         next(w for w in app.text_area if w.label=='오늘 듣고 싶은 음악').set_value(direction)
         next(w for w in app.text_input if w.label.startswith('듣고 싶은 장르')).set_value(genre)
         next(w for w in app.checkbox if w.label.startswith('내 감상')).set_value(personalized)
-        next(w for w in app.checkbox if w.label=='이번 요청을 감상 방향으로 저장').uncheck()
+        next(w for w in app.checkbox if w.label=='이번 요청 문장을 내 기록에 남기기').uncheck()
         started = time.monotonic()
         next(w for w in app.button if w.label=='나를 위한 음반 발견하기').click().run()
         result = app.session_state['recommendations'] if 'recommendations' in app.session_state else {}

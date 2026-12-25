@@ -16,8 +16,8 @@ from listening.music import (MusicError, apple_albums, brainz_albums, manual_alb
                               discover_album, edition_keys, plan_searches, photo_clues, normalize, work_recordings, recording_options, catalogue_recordings,
                               discovery_budget, discovery_event, remaining_discovery_time, broad_discovery, varied_searches,
                               performer_key, sound_requested, listening_cue, recording_evidence, broad_editorial_fallback,
-                              rejects_itself, ALREADY_SEARCHED)
-from listening.requested import ambiguous_work, claims_session, named_work, recorded_year, requested_years, supported_reason, undated_lead
+                              rejects_itself, same_performers, same_coupling, ALREADY_SEARCHED)
+from listening.requested import ambiguous_work, claims_session, named_work, recorded_year, requested_years, supported_reason, undated_lead, without_count
 
 st.set_page_config(page_title='Listening Companion', page_icon='🎧', layout='wide')
 st.markdown('''<style>
@@ -117,6 +117,8 @@ def render_candidate(album, key, choose=True):
                 st.caption('녹음 시기 · ' + album['recordedYear'] + '년 (카탈로그 표기)')
             elif album.get('sessionUnconfirmed'):
                 st.caption('미확인 후보 · 원 녹음 시기를 카탈로그에서 확인하지 못했습니다. 발매 날짜는 녹음 연도가 아닙니다.')
+            if album.get('lookedUp'):
+                st.caption('같은 작품의 다른 녹음 · AI가 고른 음반이 아니라 카탈로그에서 직접 찾았습니다. 요청의 다른 조건과 맞는지는 확인하지 않았습니다.')
             if album.get('matchedTrack'):
                 st.caption('수록곡 · ' + album['matchedTrack'])
                 if album.get('matchedArtists'):
@@ -219,6 +221,9 @@ def _find_recommendations(store, notes, api_key, model, request, more):
         excluded.update(heard | skipped)
     guide = {a['id']: a for a in recording_options(request['direction'], excluded)
              if not edition_keys(a) & excluded_keys}
+    work = None if guide else named_work(request['direction'])
+    one_performer = len(plan['searches']) > 1 and len({normalize(s['artist']) for s in plan['searches']}) == 1
+    open_choice = plan.get('scope') not in ('exact_album', 'artist_focus') and not one_performer
     broad = not guide and broad_discovery(request['direction'], plan)
     audio = sound_requested(request['direction'], request['goals'])
     artist_keys, credit_keys, named_rows = set(), set(), None
@@ -257,6 +262,10 @@ def _find_recommendations(store, notes, api_key, model, request, more):
                     candidates = named_rows
                 elif 'recording' in search:
                     candidates = [search['recording']]
+                elif work and not search.get('workAliases'):
+                    # An album title rarely prints the work in full ('Piano Concertos Nos. 2 & 3'), so check its tracks.
+                    candidates = (work_recordings(search['term'], search['artist'], [work[1]], work[0])
+                                  or discover_album(search.get('albumTitle') or search['term'], search['artist'], live_catalogue, work[0]))
                 elif search.get('workAliases'):
                     tracks = work_recordings(search['term'], search['artist'], search['workAliases'], search.get('composer', ''))
                     candidates = sorted(tracks, key=lambda a: a['id'] not in guide)
@@ -280,6 +289,9 @@ def _find_recommendations(store, notes, api_key, model, request, more):
                     credit = performer_key(album.get('matchedArtists') or album['artists'])
                     if keys & excluded_keys or any(a['id'] == album['id'] for a in albums) or (broad and credit and credit in credit_keys):
                         discovery_event('duplicate edition or performer')
+                        continue
+                    if any(same_coupling(album, a) or (work and open_choice and same_performers(album, a)) for a in albums):
+                        discovery_event('same performers', id=ident)
                         continue
                     excluded_keys.update(keys)
                     artist_keys.add(artist_key)
@@ -315,12 +327,14 @@ def _find_recommendations(store, notes, api_key, model, request, more):
             resolve(alternatives['searches'])
         except MusicError as error:
             errors.append(str(error))
-    work = named_work(request['direction'])
-    if not albums and work and not named and not guide and not wanted_years:
-        # None of the proposed performers could be verified; the work itself may still be listed.
+    proposed = len(albums)
+    if work and not named and not wanted_years and (not albums or len(albums) < 3 and open_choice):
+        # Too few of the proposed performers could be verified; the catalogue may list more recordings of the work.
         discovery_event('named work looked up', work=' '.join(work))
         resolve(named_plan(work)['searches'])
-        if albums:
+        for album in albums[proposed:]:
+            album['lookedUp'] = True
+        if albums and not proposed:
             plan = dict(named_plan(work), summary='AI가 제안한 음반을 확인하지 못해 같은 작품의 녹음을 카탈로그에서 직접 찾았습니다. '
                         '요청에 적은 연주자나 다른 조건과 맞는지는 확인하지 않았습니다.')
     if not albums and guide:
@@ -348,6 +362,7 @@ def _find_recommendations(store, notes, api_key, model, request, more):
             plan = dict(plan, summary=('실시간 검색 후보와 기존 검증 자료의 참고 음반을 함께 표시합니다.'
                                       if len(albums) > added else
                                       '실시간 검색에서 확인한 음반이 없어 기존 검증 자료의 참고 음반을 표시합니다.'))
+    plan = dict(plan, summary=without_count(plan['summary']) or (f'카탈로그에서 확인한 음반 {len(albums[:3])}장입니다.' if albums else '요청에 맞는 음반을 찾아봤습니다.'))
     for album in albums:
         year = recorded_year(album)
         if year:
@@ -371,10 +386,11 @@ def discover(store, notes, api_key, model):
         goals = st.multiselect('오늘의 청취 경험', GOALS)
         use_history = st.checkbox('내 감상·취향 원문을 AI 검색 조건에 반영', value=False)
         include_heard = st.checkbox('이미 들은 음반도 포함', value=False)
-        save_direction = st.checkbox('이번 요청을 감상 방향으로 저장', value=True)
+        save_direction = st.checkbox('이번 요청 문장을 내 기록에 남기기', value=False)
         submitted = st.form_submit_button('나를 위한 음반 발견하기', type='primary')
     request = {'direction': direction, 'genre': genre, 'goals': goals, 'use_history': use_history, 'include_heard': include_heard, 'save_direction': save_direction}
-    st.caption('감상 방향 저장을 끄면 음반 추천만 확인할 수 있습니다. 들은 사실과 좋아하는 취향은 구분합니다.')
+    st.caption('기록에 남기면 위에 적은 문장이 나의 최근 기록에 저장됩니다. 끄더라도 추천 결과는 같습니다. '
+               '저장한 기록은 "내 감상·취향 원문을 AI 검색 조건에 반영"을 켰을 때만 AI에 보냅니다.')
     if submitted:
         try:
             with st.spinner('오늘의 요청을 해석하고 실제 카탈로그에서 찾고 있습니다…'):
@@ -384,6 +400,8 @@ def discover(store, notes, api_key, model):
             st.error(str(error))
     if st.session_state.get('discovery_trace'):
         with st.expander('검색 과정 확인'):
+            for error in (st.session_state.get('recommendations') or {}).get('errors', []):
+                st.caption(error)
             st.json(st.session_state['discovery_trace'])
     result = st.session_state.get('recommendations')
     if result:
@@ -391,8 +409,8 @@ def discover(store, notes, api_key, model):
         if result['albums']:
             live_count = sum(a.get('catalogueOrigin') == 'live' for a in result['albums'])
             st.caption(f"이번 카탈로그 조회 {live_count}장 · 기존 참고 자료 {len(result['albums']) - live_count}장")
-        for error in result['errors']:
-            st.warning(error)
+        if result['errors'] and not result['albums']:
+            st.warning('검색의 일부 단계를 끝내지 못해 확인하지 못한 후보가 있습니다. 잠시 후 다시 시도해 주세요. 자세한 내용은 검색 과정 확인에 있습니다.')
         if result['plan'].get('clarification'):
             st.caption('위 입력란에서 조건을 보완하고 다시 검색해 주세요.')
             return

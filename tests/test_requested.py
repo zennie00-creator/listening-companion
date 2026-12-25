@@ -1,7 +1,7 @@
 """What the user's own words settle, before and after the model answers. No network."""
 import unittest
 
-from listening.requested import ambiguous_work, claims_session, named_work, recorded_year, requested_years, supported_reason, undated_lead
+from listening.requested import ambiguous_work, claims_session, named_work, recorded_year, requested_years, supported_reason, undated_lead, without_count
 
 
 class AmbiguousWorkTests(unittest.TestCase):
@@ -21,6 +21,14 @@ class AmbiguousWorkTests(unittest.TestCase):
                      '늦은 밤에 피아노 트리오를 듣고 싶어.', '라흐마니노프 2번 들었어요. 비슷한 음악 추천해줘', '브람스 2장 추천해줘',
                      '라흐마니노프 2곡 골라줘', '라흐마니노프 2번째로 좋아해요', '베토벤 3개 추천', '대편성 관현악 음반을 추천해줘.', ''):
             self.assertEqual('', ambiguous_work(text), text)
+
+
+class SummaryTests(unittest.TestCase):
+    def test_only_a_sentence_that_counts_albums_goes(self):
+        self.assertEqual('', without_count('라흐마니노프 피아노 협주곡 2번의 추천 앨범 3가지입니다.'))
+        self.assertEqual('편안한 재즈입니다.', without_count('재즈 앨범 네 장을 골랐어요. 편안한 재즈입니다.'))
+        for text in ('교향곡 5번의 여러 연주를 비교합니다.', '2악장의 긴장을 들어 보세요.', '강한 편성의 음반입니다.', '세계적인 연주입니다.'):
+            self.assertEqual(text, without_count(text))
 
 
 class NamedWorkTests(unittest.TestCase):
