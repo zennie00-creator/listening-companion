@@ -224,6 +224,18 @@ def asked_work(direction):
     return (*composers, *works.pop()) if len(composers) == len(works) == 1 else None
 
 
+def asked_works(direction):
+    """Every work of a request such as '라흐마니노프 피아노 협주곡 1번과 슈만 교향곡 2번'. Empty unless each composer is
+    followed by one readable work: with any other order it is not clear which number belongs to whom."""
+    text = spelled_out(direction)
+    marks = _mentions(text)
+    if len(marks) < 2 or _numbers(text[:marks[0][0]]):
+        return []
+    ends = [start for start, *_ in marks[1:]] + [len(text)]
+    works = [asked_work(text[start:end]) for (start, *_), end in zip(marks, ends)]
+    return works if all(works) and len(set(works)) > 1 else []
+
+
 def without_work(direction, work):
     """The request with the words that name this work removed."""
     direction = spelled_out(direction)

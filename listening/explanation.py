@@ -5,6 +5,7 @@ the verified track here and never promoted to a fact."""
 import re
 from . import music
 from .query import composers_in, performers_in
+from .verify import composers_named
 
 _VERDICT = re.compile(r'최고|탁월|우수|뛰어난|극찬|훌륭|명확하게\s*들리|잘\s*들리|\b(?:best|excellent|superb|outstanding)\b', re.I)
 _SOUND = re.compile(r'음질|녹음|음향|사운드|마스터|잔향|해상도|선명도|합성|\b(?:recording|sound|mastering)\b', re.I)
@@ -54,6 +55,25 @@ def _other_work(reason, track):
     return bool(named and actual and not named & actual)
 
 
+_VOICES = re.compile(r'합창|독창|성악|가수|소프라노|메조|테너|바리톤|\b(?:choir|chorus|choral|soprano)\b', re.I)
+# Among these composers' numbered symphonies, the ones with singers. Other composers are not judged.
+_SUNG = {'Mahler': {2, 3, 4, 8}, 'Beethoven': {9}, 'Mendelssohn': {2}, 'Shostakovich': {2, 3, 13, 14}, 'Bruckner': set(), 'Brahms': set(),
+         'Tchaikovsky': set(), 'Dvořák': set(), 'Schubert': set(), 'Schumann': set(), 'Sibelius': set(), 'Mozart': set(), 'Rachmaninoff': set()}
+
+
+def _voices(reason, album):
+    """Drop sentences about singers on an album whose symphonies have none, such as Mahler 9."""
+    text = f"{album.get('title')} {album.get('matchedTrack') or ''}"
+    composer = composers_named(text)
+    numbers = {int(n) for n in re.findall(r'\bsymphon\w*\s+no[.]?\s*(\d+)', text, re.I)}
+    if len(composer) != 1 or not numbers or not composer <= set(_SUNG) or numbers & _SUNG[next(iter(composer))]:
+        return reason
+    if re.search(r'\b(?:symphonies|choir|chorus|chor)\b', f"{text} {album.get('artists')}", re.I):
+        return reason
+    kept = [s for s in re.split(r'(?<=[.!?。])\s+', reason) if not _VOICES.search(s)]
+    return ' '.join(kept)
+
+
 def _movement(reason, track):
     """'confirmed' if the cue's movement is the verified track, else 'unconfirmed'."""
     named = {int(n) for n in re.findall(r'(\d+)\s*악장', reason)}
@@ -67,7 +87,7 @@ def explain(album, reason, audio, orchestral):
     """Return the card fields for one selected album without changing its identity."""
     track = album.get('matchedTrack') or ''
     text = music.listening_cue(reason) if audio else unrated(_supported(reason))
-    text = _same_performers(_same_composer(text, album), album) if text else text
+    text = _voices(_same_performers(_same_composer(text, album), album), album) if text else text
     if text and _other_work(text, track or album['title']):
         music.discovery_event('listening cue names another work', id=album['id'])
         text = ''

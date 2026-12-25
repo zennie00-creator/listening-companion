@@ -16,7 +16,7 @@ from .links import MusicError
 from .query import catalogue_english, composers_in
 from .requested import claims_session, named_work, only_names_work, recorded_span, requested_count, requested_years, supported_reason, undated_lead, without_count
 from .store import now
-from .verify import another_composer, asked_performers, asked_work, check_work, credited, names_nothing, title_of
+from .verify import another_composer, asked_performers, asked_work, asked_works, check_work, credited, names_nothing, title_of
 
 _EDITION = re.compile(r'(?:\s+[(\[]?(?:(?:19|20)\d\d|remaster(?:ed)?)[)\]]?)+\s*$', re.I)
 _NUMBERED = re.compile(r'\b(?:symphony|(?:piano |violin |cello )?concerto|(?:piano |violin |cello )?sonata|string quartet)\s+no[.]?\s*\d+\b', re.I)
@@ -293,7 +293,7 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
     audio = music.sound_requested(request['direction'], request['goals'])
     orchestral = any(music.normalize(word) in music.normalize(request['direction'] + ' ' + request['genre'])
                      for word in ('관현악', '대편성', 'orchestra'))
-    asked = asked_work(request['direction'])
+    asked, several = asked_work(request['direction']), asked_works(request['direction'])
     work = title_of(asked) if asked else None if guide else named_work(request['direction'])
     # Only a request for a work can be checked against a performer; elsewhere a name may just set the mood.
     wanted = asked_performers(request['direction']) - {asked[0].lower() if asked else ''} if work else set()
@@ -316,7 +316,9 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
         """Compare each album with the request itself. Doubtful ones wait in 'aside'; wrong ones are dropped."""
         kept = []
         for album in found:
-            holds = check_work(album, asked) if asked else 'other' if another_composer(album, request['direction']) else 'match'
+            each = {'other' if names_nothing(album, one) else check_work(album, one) for one in several}
+            holds = (next(verdict for verdict in ('match', 'unknown', 'other') if verdict in each) if each
+                     else check_work(album, asked) if asked else 'other' if another_composer(album, request['direction']) else 'match')
             if asked and holds == 'unknown' and names_nothing(album, asked):
                 holds = 'other'
             group = ensemble_verdict(album, ensemble, original.get('reason')) if ensemble else 'match'

@@ -5,8 +5,9 @@ from unittest.mock import patch
 from listening import music
 from listening.discovery import _titled_work, group_name
 from listening.ensemble import ensemble_requested
-from listening.explanation import unrated
+from listening.explanation import explain, unrated
 from listening.requested import ambiguous_work, no_such_work, without_count
+from listening.verify import asked_works
 from tests.test_engine import album, run, search
 
 
@@ -74,7 +75,29 @@ class OpenRequestTests(unittest.TestCase):
         self.assertEqual(['Conductor'], [a.get('insteadOf') for a in found.values()])
 
 
+    def test_two_works_in_one_request_admit_only_those_works(self):
+        """Seen in the live app: this request showed Rachmaninoff's second and Tchaikovsky's first concerto."""
+        both = '라흐마니노프 1번 피아노 협주곡과 슈만 교향곡 2번'
+        rows = [album(1, 'Rachmaninov: Piano Concerto No. 2, Op. 18 - Tchaikovsky: Piano Concerto No. 1, Op. 23', 'Conductor'),
+                album(2, 'Rachmaninoff: Piano Concerto No. 1, Op. 1', 'Conductor'), album(3, 'Schumann: Symphony No. 2, Op. 61', 'Conductor')]
+        self.assertEqual([('Rachmaninoff', 'Piano Concerto', 1), ('Schumann', 'Symphony', 2)], asked_works(both))
+        shown = []
+        for each in rows:
+            result, _ = run([search('Conductor', 'x')], 'work_comparison', both, {'Conductor': [each]})
+            shown += [card['title'] for card in result['albums']]
+        self.assertEqual([each['title'] for each in rows[1:]], shown)
+        for unclear in ('브람스와 말러의 교향곡 1번', '교향곡 2번 슈만, 교향곡 1번 브람스', '말러 교향곡 5번', '늦은 밤 재즈'):
+            self.assertEqual([], asked_works(unclear), unclear)
+
+
 class WordingTests(unittest.TestCase):
+    def test_no_choir_is_promised_where_there_is_none(self):
+        """Seen in the live app on Mahler 9."""
+        cue = '화려한 관현악과 대합창을 들어보세요.'
+        for title, kept in (('Mahler: Symphony No. 9 (Remastered)', False), ('Mahler: Symphony No. 2 "Resurrection"', True), ('Beethoven: Symphony No. 9', True),
+                            ('Beethoven: Symphony No. 7', False), ('Beethoven: Symphonies Nos. 1-9', True), ('Fauré: Requiem', True)):
+            self.assertEqual(kept, '대합창' in explain(album(1, title, 'Orchestra'), cue, False, False)['reason'], title)
+
     def test_sound_quality_is_not_claimed_but_listening_may_be_invited(self):
         self.assertEqual('', unrated('잔향이 돋보이는 음반입니다.'))
         self.assertEqual('금관이 들어올 때 잔향을 들어보세요.', unrated('금관이 들어올 때 잔향을 들어보세요.'))
