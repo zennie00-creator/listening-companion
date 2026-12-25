@@ -16,6 +16,7 @@ from listening.notion_store import NotionStore, NotionError
 from listening.experience import score_rows, IMPRESSIONS, DECISIONS, editorial_selection, reaction_active, album_identity
 from listening.music import (MusicError, apple_albums, brainz_albums, manual_album, plan_searches, photo_clues,
                             discovery_budget, discovery_event)
+from listening.requested import ambiguous_work
 
 st.set_page_config(page_title='Listening Companion', page_icon='🎧', layout='wide')
 st.markdown('''<style>
@@ -124,6 +125,8 @@ def render_candidate(album, key, choose=True):
                 st.caption(f"녹음 시기 · {album['recordedYear']}년 ({basis})")
             elif album.get('sessionUnconfirmed'):
                 st.caption(f"별개 녹음인지 미확인 · 카탈로그의 수록곡 발매 연도({album['trackReleaseYear']})가 달라 비교 후보로 표시합니다. 재발매일 수 있습니다.")
+            elif album.get('sessionAsked'):
+                st.caption('미확인 후보 · 원 녹음 시기를 카탈로그에서 확인하지 못했습니다. 발매 날짜는 녹음 연도가 아닙니다.')
             elif album.get('verifiedWork'):
                 st.caption('녹음 시기 미확인 · 발매일은 녹음 시기가 아닙니다.')
             if album.get('sourceNote'):
@@ -192,6 +195,13 @@ def _find_recommendations(store, notes, api_key, model, request, more):
     previous = st.session_state.get('recommendations', {})
     seen = previous.get('seen', []) if more else []
     round_index = previous.get('round', 0) + 1 if more else 0
+    question = ambiguous_work(request['direction'], request['genre'])
+    if question:
+        # Known cases are settled here, without a paid call.
+        discovery_event('ambiguous work')
+        st.session_state['recommendations'] = dict(plan=dict(summary=question, clarification=True, searches=[]), albums=[], errors=[],
+                                                    request=request, round=round_index, seen=seen)
+        return
     discovery_event('model plan requested')
     plan = plan_searches(api_key, model, request['direction'], request['genre'], request['goals'], history,
                          round_index=round_index, exclude=seen)

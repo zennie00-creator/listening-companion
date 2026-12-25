@@ -13,6 +13,7 @@ from .explanation import explain
 from .identity import catalogue_words, composer_key, edition_keys, performer_key, performer_parts, reference_work_keys, shared_edition, soloists, work_keys
 from .links import MusicError
 from .query import catalogue_english, composers_in
+from .requested import claims_session, requested_years, supported_reason, undated_lead
 from .store import now
 
 _EDITION = re.compile(r'(?:\s+[(\[]?(?:(?:19|20)\d\d|remaster(?:ed)?)[)\]]?)+\s*$', re.I)
@@ -248,6 +249,8 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
     limit = music.WIDE if broad else TARGET
     accepted, shortage = [], ['plan time'] if plan.get('partial') else []
     ensemble = ensemble_requested(request['direction'])
+    wanted_years = requested_years(request['direction'])
+    dated_request = bool(wanted_years) or claims_session(request['direction'])
     searched, refused = set(), []
 
     def resolve(searches, again=False):
@@ -309,10 +312,15 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
                     refused.append(original)
                 continue
             searched.add(question)
+            other = [album for album in found if wanted_years and album.get('recordedYear') and album['recordedYear'] not in wanted_years]
+            for album in other:
+                music.discovery_event('other recording year', id=album_identity(album['id']), year=album['recordedYear'])
+            found = [album for album in found if album not in other]
             if not found:
                 shortage.append('no catalogue match' if lead['artist'] else 'unresolved credit')
             before = len(accepted)
-            pool.extend(dict(album=album, lead=lead, search=search) for album in found)
+            pool.extend(dict(album=dict(album, sessionAsked=True) if dated_request or album.get('sessionClaimed')
+                             or undated_lead(original, album.get('title')) else album, lead=lead, search=search) for album in found)
             accepted, rejected = choose(pool, broad, excluded_ids, excluded_keys, limit)
             for entry, reason in rejected:
                 if entry['lead'] is lead:
@@ -370,7 +378,7 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
         if index >= distinct:
             entry = dict(entry, album=dict(entry['album'], sessionUnconfirmed=True))
         album = dict(entry['album'] | guide.get(entry['album']['id'], {}), basisIds=entry['search']['basisIds'])
-        card = explain(album, music.supported_reason(entry['search']['reason'], album), audio, orchestral)
+        card = explain(album, supported_reason(entry['search']['reason'], album), audio, orchestral)
         if ensemble and not shows_ensemble(album, ensemble):
             card['ensembleUnconfirmed'] = True
         if broad and entry['search'].get('direction'):
@@ -411,6 +419,11 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
                                       '실시간 검색에서 확인한 음반이 없어 기존 검증 자료의 참고 음반을 표시합니다.'))
 
     albums = albums[:limit]
+    for album in albums:
+        if dated_request and not album.get('recordedYear'):
+            album['sessionAsked'] = True
+    if any(a.get('sessionAsked') and not a.get('recordedYear') for a in albums):
+        plan = dict(plan, summary=(supported_reason(plan['summary'], {}) + ' 원 녹음 시기가 확인되지 않은 음반은 미확인 후보로 표시합니다.').strip())
     origins = Counter(a['catalogueOrigin'] for a in albums)
     shown = {a['id'] for a in albums}
     # Several leads can return the same release. Count each release once.

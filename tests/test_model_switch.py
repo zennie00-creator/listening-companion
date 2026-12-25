@@ -68,30 +68,41 @@ class LeadTests(unittest.TestCase):
                        '1악장을 제외하면 느린 곡이 많습니다.'):
             self.assertFalse(music.rejects_itself(reason), reason)
 
-    def test_an_explanation_cannot_date_a_recording_that_the_release_does_not(self):
-        self.assertEqual('', music.supported_reason('카라얀의 1962년 녹음입니다.', NINTH))
-        self.assertEqual('', music.supported_reason('1970~80년대 후기 녹음입니다.', NINTH))
-        for reason in ('1984년에 발매되었습니다.', '피날레의 합창을 들어보세요.', ''):
-            self.assertEqual(reason, music.supported_reason(reason, NINTH))
+    def test_a_row_found_without_the_year_is_marked(self):
+        found = music.discover_album('Beethoven Symphony No. 9 Karajan 1962', 'Herbert von Karajan', lambda q, p: [NINTH])
+        self.assertTrue(found[0]['sessionClaimed'])
+        exact = music.discover_album('Symphony No. 9', 'Herbert von Karajan', lambda q, p: [NINTH])
+        self.assertNotIn('sessionClaimed', exact[0])
 
 
 class ScreenTests(unittest.TestCase):
+    rows = {}
+
     def discover(self, model, request, *plans):
         """Run the app's own button on fixed replies; returns the cards and the planner's requests."""
         rows = {'The Melody at Night, with You': 'Keith Jarrett', 'Ballads': 'John Coltrane', 'We Get Requests': 'Oscar Peterson Trio'}
+        rows.update(self.rows)
         albums = [dict(id=f'itunes-us-{i}', title=t, artists=a, url='https://music.apple.com/us/album/1', provider='Apple Music')
                   for i, (t, a) in enumerate(rows.items(), 10)]
+        # Numbered works are verified on tracks here, not on album titles.
+        songs = [dict(kind='song', trackName=t.split(': ')[1] + ': I. Allegro', artistName=a, collectionId=i, collectionName=t,
+                      collectionArtistName=a, collectionViewUrl=f'https://music.apple.com/us/album/{i}', artistId=1, releaseDate='1984-01-01')
+                 for i, (t, a) in enumerate(self.rows.items(), 50)]
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, dict(
                 LC_DEPLOYMENT_MODE='local', STORAGE_BACKEND='postgres', DATABASE_URL=f'sqlite:///{folder}/t.db',
                 OPENAI_API_KEY='fixture', OPENAI_MODEL=model)), \
                 patch('listening.music.ai_json', side_effect=list(plans)) as ai, \
                 patch('listening.music.apple_albums', side_effect=lambda q: [a for a in albums if a['title'] in q]), \
-                patch('listening.music.brainz_albums', return_value=[]):
+                patch('listening.music.brainz_albums', return_value=[]), \
+                patch('listening.music.apple_search', side_effect=lambda q, entity: songs), \
+                patch('listening.music.collection_metadata', side_effect=lambda found: list(found.values())):
             app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / 'streamlit_app.py'), default_timeout=30).run()
             next(w for w in app.text_area if w.label == '오늘 듣고 싶은 음악').set_value(request)
             next(w for w in app.button if w.label == '나를 위한 음반 발견하기').click().run()
             self.assertFalse(app.exception)
-            return [a['title'] for a in app.session_state['recommendations']['albums']], [c.args[3]['direction'] for c in ai.call_args_list]
+            self.captions = [c.value for c in app.caption]
+            self.result = app.session_state['recommendations']
+            return [a['title'] for a in self.result['albums']], [c.args[3]['direction'] for c in ai.call_args_list]
 
     def test_rejected_lead_is_not_a_card_and_searched_albums_are_not_the_users_exclusions(self):
         def lead(term, artist, reason=''):
@@ -105,6 +116,34 @@ class ScreenTests(unittest.TestCase):
             # A credited trio comes before an album whose ensemble is not confirmed.
             self.assertEqual(['We Get Requests', 'The Melody at Night, with You'], cards)
             self.assertEqual(model == NEW, '사용자가 제외해 달라고 한 음반이 아닙니다' in asked[1])
+
+    def test_ambiguous_work_is_asked_without_calling_the_model(self):
+        for model in (OLD, NEW):
+            cards, asked = self.discover(model, '라흐마니노프 2번 추천해줘')
+            self.assertEqual(([], []), (cards, asked))
+            self.assertTrue(self.result['plan']['clarification'])
+            self.assertRegex(self.result['plan']['summary'], '피아노 협주곡 2번.*교향곡 2번')
+
+    def test_named_work_is_searched(self):
+        self.rows = {'Rachmaninoff: Symphony No. 2': 'André Previn', 'Rachmaninoff: Piano Concerto No. 2': 'Sviatoslav Richter'}
+        for request, title in (('라흐마니노프 교향곡 2번', 'Rachmaninoff: Symphony No. 2'),
+                               ('라흐마니노프 피아노 협주곡 2번', 'Rachmaninoff: Piano Concerto No. 2')):
+            plan = dict(summary='', scope='work_comparison', searches=[dict(term=title, artist=self.rows[title], reason='', basisIds=[])])
+            self.assertEqual([title], self.discover(NEW, request, plan, dict(searches=[], clarification='x'))[0])
+            self.assertFalse(any('미확인 후보' in text for text in self.captions))
+
+    def test_an_unknown_session_is_not_shown_as_the_requested_recording(self):
+        title = 'Beethoven: Symphony No. 9'
+        self.rows = {title: 'Herbert von Karajan'}
+        plan = dict(summary='1962년 녹음을 골랐습니다.', scope='work_comparison', searches=[
+            dict(term=title + ' Karajan 1962', artist='Herbert von Karajan', reason='1962년 녹음의 합창을 들어보세요.', basisIds=[])])
+        cards, _ = self.discover(NEW, '카라얀의 1962년 베토벤 교향곡 9번 녹음', plan, dict(searches=[], clarification='x'))
+        self.assertEqual([title], cards)
+        for card in self.result['albums']:
+            self.assertTrue(card['sessionAsked'])
+            self.assertEqual('', card['reason'])
+        self.assertTrue(any('미확인 후보' in text for text in self.captions))
+        self.assertNotIn('1962년 녹음을 골랐습니다', self.result['plan']['summary'])
 
 
 if __name__ == '__main__':
