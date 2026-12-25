@@ -15,7 +15,8 @@ from listening.experience import score_rows, IMPRESSIONS, DECISIONS, editorial_s
 from listening.music import (MusicError, apple_albums, brainz_albums, manual_album,
                               discover_album, edition_keys, plan_searches, photo_clues, normalize, work_recordings, recording_options,
                               discovery_budget, discovery_event, remaining_discovery_time, broad_discovery, varied_searches,
-                              performer_key, sound_requested, listening_cue, recording_evidence, broad_editorial_fallback)
+                              performer_key, sound_requested, listening_cue, recording_evidence, broad_editorial_fallback,
+                              rejects_itself, supported_reason, ALREADY_SEARCHED)
 
 st.set_page_config(page_title='Listening Companion', page_icon='🎧', layout='wide')
 st.markdown('''<style>
@@ -209,6 +210,9 @@ def _find_recommendations(store, notes, api_key, model, request, more):
             if remaining_discovery_time() < 1:
                 errors.append('추천 검색 시간 한도에 도달했습니다. 확인된 후보만 표시합니다.')
                 break
+            if rejects_itself(search['reason']):
+                discovery_event('lead rejects itself', term=search['term'], artist=search['artist'])
+                continue
             artist_key = normalize(search['artist'])
             if broad and artist_key in artist_keys:
                 discovery_event('repeated principal', artist=search['artist'])
@@ -248,7 +252,7 @@ def _find_recommendations(store, notes, api_key, model, request, more):
                     artist_keys.add(artist_key)
                     credit_keys.add(credit)
                     candidate = dict(album | guide.get(album['id'], {}), basisIds=search['basisIds'],
-                                     reason=listening_cue(search['reason']) if audio else search['reason'])
+                                     reason=supported_reason(listening_cue(search['reason']) if audio else search['reason'], album))
                     if audio:
                         candidate['soundRequested'] = True
                         evidence = recording_evidence(candidate)
@@ -268,6 +272,7 @@ def _find_recommendations(store, notes, api_key, model, request, more):
         direction = request['direction'] + '\n같은 조건에서 앞서 검색한 다음 음반 이외의 후보를 골라주세요: ' + tried
         if broad:
             direction += '\n다른 지휘자·연주자·악단을 우선해 주세요.'
+        direction += ALREADY_SEARCHED.get(model, '')
         try:
             discovery_event('supplemental plan requested')
             alternatives = plan_searches(api_key, model, direction, request['genre'], request['goals'], history,
