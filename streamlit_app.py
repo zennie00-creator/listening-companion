@@ -2,6 +2,7 @@
 import hashlib
 import io
 import json
+import os
 import time
 import uuid
 from pathlib import Path
@@ -226,6 +227,11 @@ def find_recommendations(store, notes, api_key, model, request, more=False, dire
             _find_recommendations(store, notes, api_key, model, request, more, direction)
         finally:
             discovery_event('finished')
+            log = os.environ.get('LC_TRACE_LOG')
+            if log:
+                # For a trial copy on the owner's own computer: lookups and counts, not the request or notes.
+                with open(log, 'a', encoding='utf-8') as file:
+                    file.write(json.dumps(dict(at=now(), events=events), ensure_ascii=False, default=str) + '\n')
 
 
 def named_plan(work):

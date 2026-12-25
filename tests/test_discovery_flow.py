@@ -186,8 +186,8 @@ class DiscoveryFlow(unittest.TestCase):
         with patch('listening.music.ai_json', side_effect=[initial,{'clarification':'추가 후보 없음','searches':[]}]), \
              patch('listening.music.discover_album',side_effect=lookup) as catalogue:
             self.submit(app,'새 관현악 음반을 듣고 싶어요.','클래식')
-        # A refused lead is asked once more, after the others, and then reported once.
-        self.assertEqual([c.args[0] for c in catalogue.call_args_list], ['First','Bad','Bad2','Bad','Bad2'])
+        # A refused lead is asked twice more, after the others, and then reported once.
+        self.assertEqual([c.args[0] for c in catalogue.call_args_list], ['First'] + ['Bad','Bad2'] * 3)
         self.assertEqual(app.session_state['recommendations']['errors'], ['catalogue failure'])
         # With an album on screen, a failed catalogue is a detail, not a warning.
         self.assertEqual([], [w.value for w in app.warning])

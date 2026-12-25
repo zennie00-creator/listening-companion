@@ -100,7 +100,14 @@ def catalogue_get(url, **kwargs):
         discovery_event(urlsplit(url).path, query=query, status=type(error).__name__, timeout=kwargs['timeout'])
         raise
     discovery_event(urlsplit(url).path, query=query, status=response.status_code, timeout=kwargs['timeout'])
+    if state is not None and response.status_code == 403:
+        state['refused'] = state.get('refused', 0) + 1
     return response
+
+
+def refused_calls():
+    state = _DISCOVERY.get()
+    return state.get('refused', 0) if state else 0
 
 
 def catalogue_calls():
@@ -335,7 +342,7 @@ def collection_metadata(albums):
         response.raise_for_status()
         rows = response.json()['results']
     except (requests.RequestException, KeyError, ValueError, TypeError):
-        raise MusicError('발매본 정보를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.') from None
+        raise CatalogueRefused('발매본 정보를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.') from None
     verified = {}
     for row in rows:
         if row.get('collectionType') == 'Album':
@@ -443,7 +450,7 @@ def release_track(album, artist, titles=()):
 
 def work_recordings(term, artist, aliases, composer=''):
     albums = work_tracks(term, artist, aliases, composer)
-    return collection_metadata(albums) if albums else []
+    return patiently(collection_metadata, albums) if albums else []
 
 
 # Effects, sound-alikes and mood tracks that carry the title of a work or an album.
@@ -591,23 +598,23 @@ def open_work_tracks(term, artist, aliases, composer):
 PSEUDONYMS = re.compile(r'Alberto Lizzio|Alfred Scholz|Henry Adolph', re.I)
 
 
-def _all_songs(query):
-    """One request answers the whole question here, so a random refusal is asked again, up to three times in all."""
+def patiently(ask, *args):
+    """One request decides everything here, so a random refusal is asked again, up to three times in all."""
     for _ in range(2):
         try:
-            return apple_search(query, 'song', 200)
+            return ask(*args)
         except CatalogueRefused:
             if remaining_discovery_time() < 6:
                 raise
             time.sleep(.7)
-    return apple_search(query, 'song', 200)
+    return ask(*args)
 
 
 def catalogue_recordings(composer, title):
     """Track-verified recordings of one named work, one for each set of performers."""
     form, number = title.rsplit(' No. ', 1)
     albums, credits, work = {}, set(), (composer, form, int(number))
-    for row in _all_songs(f'{composer} {title}'):
+    for row in patiently(apple_search, f'{composer} {title}', 'song', 200):
         if len(albums) == 2 * WIDE:
             break
         track, credit = row.get('trackName') or '', performer_key(row.get('artistName') or '')
@@ -629,14 +636,14 @@ def catalogue_recordings(composer, title):
             albums[album['id']] = dict(album, matchedTrack=track, matchedArtists=row['artistName'],
                                       trackReleaseYear=(row.get('releaseDate') or '')[:4],
                                       verifiedComposer=composer_key(composer), verifiedWork=f'{composer}: {title}')
-    return collection_metadata(albums) if albums else []
+    return patiently(collection_metadata, albums) if albums else []
 
 
 def titled_recordings(composer, aliases):
     """catalogue_recordings for a work without a number, such as La mer: one release for each set of performers."""
     albums, credits = {}, set()
     alone = re.search(r'sonat|suite|variation|[eé]tude|prelude|nocturne|partita|ballade|well-tempered|lied|song', ' '.join(aliases), re.I)
-    for row in _all_songs(f'{composer} {aliases[0]}'):
+    for row in patiently(apple_search, f'{composer} {aliases[0]}', 'song', 200):
         credit, names = performer_key(row.get('artistName') or ''), f"{row.get('trackName')} {row.get('collectionName')}"
         alias = names_track(row, composer, aliases)
         if (not alias or not credit or credit in credits or not names_composer(row.get('collectionName') or '', composer)
@@ -650,7 +657,7 @@ def titled_recordings(composer, aliases):
             albums[album['id']] = album
         if len(albums) == 2 * WIDE:
             break
-    return collection_metadata(albums) if albums else []
+    return patiently(collection_metadata, albums) if albums else []
 
 
 _BRAINZ_LOCK, _brainz_last = threading.Lock(), 0.0

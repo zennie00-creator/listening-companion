@@ -121,6 +121,12 @@ class ConditionTests(unittest.TestCase):
             self.assertRaises(music.CatalogueRefused, music.titled_recordings, 'Debussy', ['La mer'])
         self.assertEqual(1, lookup.call_count)
 
+    def test_refused_lookups_do_not_use_up_the_answers(self):
+        from listening.discovery import MAX_CALLS, MAX_TRIES, _spent
+        for calls, refused, spent in ((MAX_CALLS - 1, 0, False), (MAX_CALLS, 0, True), (MAX_CALLS + 3, 5, False), (MAX_TRIES, MAX_TRIES, True)):
+            with patch.object(music, 'catalogue_calls', return_value=calls), patch.object(music, 'refused_calls', return_value=refused):
+                self.assertEqual(spent, _spent(), (calls, refused))
+
     def test_a_listening_spot_stays_with_its_composition(self):
         spot = '첫머리의 독주 트럼펫을 들어보세요.'
         wrong = search('Van Cliburn', 'x', composer='Tchaikovsky', workAliases=['Piano Concerto No. 1'], listen=spot)

@@ -5,6 +5,7 @@
 verify_lead is the only step that asks a catalogue. choose is a pure function over
 the verified pool, so the same pool always gives the same cards."""
 import re
+import time
 from collections import Counter
 from . import music
 from .candidates import Candidate, local_group
@@ -26,7 +27,8 @@ _NUMBERED = re.compile(r'\b(?:symphony|(?:piano |violin |cello )?concerto|(?:pia
 TARGET = 3  # The least a catalogue failure may leave, and the size of a precise comparison.
 NORMAL = 6  # The usual aim of an open request or a named work: 6 to 9 verified albums.
 EACH = 3  # Cards in one direction, and doubtful candidates in one separate section.
-MAX_CALLS = 18  # Apple documents about 20 searches a minute for each address.
+MAX_CALLS = 18  # Answered lookups. Apple documents about 20 searches a minute for each address.
+MAX_TRIES = 26  # With the refused ones, which bring no answer.
 REJECTIONS = {'excluded': 'excluded release', 'excluded version': 'same performance as an excluded release',
               'same edition': 'duplicate edition', 'session unknown': 'same credits, recording session unverified',
               'same principal': 'repeated principal', 'same work': 'same verified work'}
@@ -117,6 +119,11 @@ def lead_identity(search):
     artist = music.catalogue_credit(search)
     return dict(artist=artist, artist_key=music.normalize(artist or search['artist']), composer=composer, aliases=aliases,
                 works=work_keys(composer, aliases or [search.get('albumTitle') or search['term']]))
+
+
+def _spent():
+    calls = music.catalogue_calls()
+    return calls >= MAX_TRIES or calls - music.refused_calls() >= MAX_CALLS
 
 
 def _one_title(plan):
@@ -275,7 +282,7 @@ def complete_credits(entries):
     if not waiting:
         return entries, True
     try:
-        found = {album['id']: album for album in music.collection_metadata(waiting)}
+        found = {album['id']: album for album in music.patiently(music.collection_metadata, waiting)}
     except MusicError:
         # The track match stands. Only the credit of the whole release is unknown.
         return [dict(e, album=dict(e['album'], releaseCreditUnconfirmed=e['album']['id'] in waiting)) for e in entries], False
@@ -391,7 +398,7 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
         for original in sorted(ordered, key=lambda lead: 'editorialReference' in lead or 'recording' in lead):
             if len(accepted) >= limit:
                 break
-            if broad and music.catalogue_calls() >= MAX_CALLS:
+            if broad and _spent():
                 shortage.append('call limit')
                 music.discovery_event('catalogue call limit', calls=music.catalogue_calls())
                 break
@@ -489,13 +496,18 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
                                       id=album_identity(entry['album']['id']))
 
     def resolve_twice(searches):
-        """Apple refuses some requests at random. Ask those once more, after the others."""
+        """Apple refuses about a third of requests, whatever they ask. Ask those again after the others, up to twice."""
         resolve(searches)
-        waiting = refused[:]
-        refused.clear()
-        if waiting and len(accepted) < limit:
+        for last in (False, True):
+            waiting = refused[:]
+            refused.clear()
+            if not waiting or len(accepted) >= limit:
+                break
+            if last:
+                time.sleep(1)
             music.discovery_event('asking refused leads again', count=len(waiting))
-            resolve(waiting, again=True)
+            # Without time for another round, this one reports its refusals.
+            resolve(waiting, again=last or music.remaining_discovery_time() < 10)
 
     leads = plan['searches'][:]
     proposed = previous.get('proposed', []) + _proposals(plan) if more else _proposals(plan)
@@ -512,7 +524,7 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
     wants_more = ((broad and len(accepted) < normal)
                   or (len(accepted) < 2 and not any(s.get('workAliases') for s in plan['searches'])))
     if (wants_more and not guide and not any('named' in s for s in plan['searches'])
-            and music.catalogue_calls() < MAX_CALLS and music.remaining_discovery_time() >= 16):
+            and not _spent() and music.remaining_discovery_time() >= 16):
         tried = ', '.join(s['artist'] + ' / ' + s['term'] for s in plan['searches'])
         direction = request['direction'] + '\n같은 조건에서 앞서 검색한 다음 음반 이외의 후보를 골라주세요: ' + tried
         if broad:

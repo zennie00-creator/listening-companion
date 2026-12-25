@@ -50,7 +50,7 @@ python -m pip install -r requirements.txt
 LC_DEPLOYMENT_MODE=local streamlit run streamlit_app.py --server.address 127.0.0.1
 ```
 
-로컬 모드는 이 컴퓨터의 `data/listening.sqlite3`에 저장하며 앱 비밀번호를 생략합니다. 로컬 모드를 인터넷에 공개하지 마세요. 외부 PostgreSQL을 테스트하려면 `DATABASE_URL` 환경 변수를 추가할 수 있습니다.
+로컬 모드는 이 컴퓨터의 `data/listening.sqlite3`에 저장하며 앱 비밀번호를 생략합니다. 로컬 모드를 인터넷에 공개하지 마세요. 외부 PostgreSQL을 테스트하려면 `DATABASE_URL` 환경 변수를 추가할 수 있습니다. `LC_TRACE_LOG`에 파일 경로를 적으면 추천마다 카탈로그 조회 과정이 한 줄씩 남습니다. 요청 문장과 감상 원문은 적지 않지만 AI가 만든 검색어는 들어갑니다.
 
 ## 기존 기록 가져오기
 
