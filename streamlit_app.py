@@ -17,6 +17,7 @@ from listening.notion_store import NotionStore, NotionError
 from listening.experience import score_rows, IMPRESSIONS, DECISIONS, editorial_selection, reaction_active, album_identity
 from listening.music import (MusicError, apple_albums, brainz_albums, manual_album, plan_searches, photo_clues,
                             discovery_budget, discovery_event)
+from listening.apple_badge import artwork, badge, linked_artwork, store_page
 from listening.verify import asked_work, check_work, title_of
 from listening.requested import ambiguous_work, named_work, recorded_span, shares_disc, work_choices
 
@@ -77,7 +78,8 @@ def photo_bytes(uploaded):
     return data, mime
 
 
-def show_album(album, asked=None):
+def show_album(album, asked=None, pictured=False):
+    """pictured: the store badge already stands under the artwork."""
     if asked:
         st.caption('요청하신 곡')
         st.subheader(': '.join(asked))
@@ -93,7 +95,10 @@ def show_album(album, asked=None):
     if album.get('url') and urlsplit(album['url']).scheme == 'https':
         if album.get('provider') == 'Apple Music' and album.get('country') == 'US':
             st.caption('미국 Apple Music 카탈로그 · 한국 스토어 제공 여부 미확인')
-        st.link_button(album.get('provider', '음반 페이지') + '에서 확인 ↗', album['url'])
+        if not store_page(album):
+            st.link_button(album.get('provider', '음반 페이지') + '에서 확인 ↗', album['url'])
+        elif not pictured:
+            st.html(badge(album))
 
 
 def note_album(note):
@@ -123,12 +128,12 @@ def render_candidate(album, key, choose=True, asked=None):
     holds = check_work(album, asked) if asked else ''
     with st.container(border=True):
         a, b = st.columns([1, 3])
-        if album.get('artwork'):
-            a.image(album['artwork'], use_container_width=True)
+        if artwork(album):
+            a.html(linked_artwork(album))
         else:
             a.caption('공식 재킷 미확인')
         with b:
-            show_album(album, title_of(asked) if holds == 'match' else None)
+            show_album(album, title_of(asked) if holds == 'match' else None, pictured=bool(artwork(album)))
             if holds and holds != 'match':
                 st.caption('요청하신 곡인지 미확인 · 카탈로그 표기만으로는 이 음반에 요청하신 곡이 실렸는지 알 수 없습니다.')
             roon_copy(album)
@@ -417,12 +422,15 @@ def editorial_page(store):
     for i, entry in enumerate(result['items']):
         item = entry['recording']
         with columns[i % 2], st.container(border=True):
-            st.image(item['artwork']['url'], use_container_width=True)
+            store = {'title': item['album'], 'url': item['catalogue']['url'], 'artwork': item['artwork']['url']}
+            if artwork(store):
+                st.html(linked_artwork(store))
             st.subheader(item['work'])
             st.write(item['artists'])
             st.caption(item['release'])
             st.write(item['reason'])
-            st.link_button('Apple Music에서 듣기 ↗', item['catalogue']['url'])
+            if not artwork(store):
+                st.link_button('음반 페이지에서 듣기 ↗', item['catalogue']['url'])
             roon_copy({'title': item['album'], 'artists': item['artists']})
             if st.button('감상 포인트 보기', key='detail_' + item['id']):
                 st.session_state['curated_detail'] = item['id']
@@ -531,8 +539,7 @@ def journal(store, environments, api_key, model, current=None):
     chosen = st.session_state.get(album_key) or (dict(note_album(current), id=current.get('albumId')) if current and note_album(current) else None)
     if chosen:
         with st.container(border=True):
-            if chosen.get('artwork'):
-                st.image(chosen['artwork'], width=160)
+            # The journal records listening; Apple allows its artwork only to present an album in the store.
             show_album(chosen)
     with st.expander('음반 찾기 · 선택 사항', expanded=False):
         search_panel('journal_' + editor, initial_query=(current or {}).get('albumHint') or '', album_key=album_key)
