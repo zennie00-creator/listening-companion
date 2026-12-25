@@ -473,7 +473,20 @@ def search_panel(prefix, allow_choose=False, initial_query='', album_key='chosen
 
 def reset_new_note():
     st.session_state.pop('chosen_album', None)
+    st.session_state.pop('now_playing_hint', None)
     st.session_state['editor_version'] = st.session_state.get('editor_version', 0) + 1
+
+
+def accept_now_playing():
+    """Fill a new note from the local Roon page link. Nothing is saved until the user does."""
+    if 'now' not in st.query_params:
+        return
+    text = st.query_params['now'].strip()[:1000]
+    del st.query_params['now']
+    if text:
+        reset_new_note()
+        st.session_state['now_playing_hint'] = text
+        st.session_state['pending_page'] = '감상 기록'
 
 
 def open_note_editor(note_id):
@@ -512,6 +525,9 @@ def journal(store, environments, api_key, model, current=None):
         st.caption('LISTENING JOURNAL')
         st.subheader('감상 쓰기·보완')
         st.button('새 감상 쓰기', on_click=reset_new_note)
+    heard = '' if current else st.session_state.get('now_playing_hint', '')
+    if heard:
+        st.info('지금 듣는 곡의 표시 정보를 아래에 채웠습니다. 저장하기 전에 확인하고 고쳐 주세요. 판본과 녹음 연도는 확인되지 않았습니다.')
     chosen = st.session_state.get(album_key) or (dict(note_album(current), id=current.get('albumId')) if current and note_album(current) else None)
     if chosen:
         with st.container(border=True):
@@ -519,7 +535,7 @@ def journal(store, environments, api_key, model, current=None):
                 st.image(chosen['artwork'], width=160)
             show_album(chosen)
     with st.expander('음반 찾기 · 선택 사항', expanded=False):
-        search_panel('journal_' + editor, initial_query=(current or {}).get('albumHint') or '', album_key=album_key)
+        search_panel('journal_' + editor, initial_query=(current or {}).get('albumHint') or heard.split('\n')[0], album_key=album_key)
         if st.session_state.get('journal_' + editor + '_clue'):
             st.info(st.session_state['journal_' + editor + '_clue'])
         if api_key:
@@ -551,7 +567,7 @@ def journal(store, environments, api_key, model, current=None):
         env_options.append(old_env)
     default_id = old_env if current else next((e['id'] for e in environments if e.get('isDefault')), '')
     with st.form('journal_form_' + editor):
-        hint = st.text_area('듣던 음반 · 작품 · 연주자', value=original.get('albumHint') or '', max_chars=1000)
+        hint = st.text_area('듣던 음반 · 작품 · 연주자', value=original.get('albumHint') or heard, max_chars=1000)
         content = st.text_area('감상', value=original.get('content') or '', height=180, max_chars=6000)
         with st.expander('음악적 느낌 · 오디오적 리스닝 포인트', expanded=bool(current)):
             musical = st.text_area('음악적 느낌', value=original.get('musicalNotes') or '', max_chars=6000)
@@ -860,6 +876,7 @@ def main():
                 st.error('비밀번호를 확인해 주세요.')
             st.stop()
     st.markdown('<div class="lc-brand">LC<span>LISTENING COMPANION</span><small>나만의 감상실</small></div>', unsafe_allow_html=True)
+    accept_now_playing()
     pages = ['오늘의 음악', '감상 기록', '청음 실험', '청취 환경', '나의 취향', '백업·가져오기']
     if st.session_state.get('pending_page'):
         st.session_state['page'] = st.session_state.pop('pending_page')

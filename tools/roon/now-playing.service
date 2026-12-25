@@ -1,0 +1,19 @@
+[Unit]
+Description=Listening Companion now playing page
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# Replace the user, folder and app address before installing.
+User=pi
+WorkingDirectory=/home/pi/listening-companion/tools/roon
+ExecStart=/usr/bin/env node now.js --lan --app https://YOUR-APP-ADDRESS
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/home/pi
+MemoryMax=200M
+
+[Install]
+WantedBy=multi-user.target
