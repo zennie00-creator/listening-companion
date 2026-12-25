@@ -276,8 +276,8 @@ def discover(store, notes, api_key, model):
                 st.caption('위 입력란에서 조건을 보완하고 다시 검색해 주세요.')
                 return
             st.caption('작품을 고르면 나머지 조건은 그대로 두고 바로 찾습니다.')
-            for column, (work, direction) in zip(st.columns(len(found[1])), found[1].items()):
-                if column.button(work, key='work_' + work):
+            for work, direction in found[1].items():
+                if st.button(work, key='work_' + work):
                     try:
                         with st.spinner(f'{work} 음반을 찾고 있습니다…'):
                             find_recommendations(store, notes, api_key, model, request, direction=direction)
