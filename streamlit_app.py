@@ -232,6 +232,8 @@ def discover(store, notes, api_key, model):
         if result['albums']:
             live_count = sum(a.get('catalogueOrigin') == 'live' for a in result['albums'])
             st.caption(f"이번 카탈로그 조회 {live_count}장 · 기존 참고 자료 {len(result['albums']) - live_count}장")
+        if result['plan'].get('partial'):
+            st.caption('AI의 제안이 시간 안에 끝나지 않아, 그때까지 받은 후보만 확인했습니다.')
         repeats = result.get('diagnostics', {}).get('rejected', {}).get('session unknown', 0)
         if repeats:
             st.caption(f'같은 연주자의 같은 작품 {repeats}장은 녹음 시기를 확인하지 못해 별개의 녹음으로 세지 않았습니다. 재발매일 수 있습니다.')

@@ -1,6 +1,8 @@
 """Engine boundaries with synthetic catalogue rows. No AI, no network."""
+import json
+import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from listening import music
 from listening.candidates import Candidate, compare_local
@@ -239,6 +241,56 @@ class WideDiscoveryTests(unittest.TestCase):
         without, _ = run(self.leads(), 'discovery', found=self.found())
         self.assertEqual([a['id'] for a in without['albums']], [a['id'] for a in result['albums']])
         self.assertEqual(without['local'], [])
+
+
+class SlowPlanTests(unittest.TestCase):
+    def plan(self, count=9):
+        rows = [dict(term=f'T{i}', albumTitle=f'T{i}', artist=f'A{i}', direction=music.DIRECTIONS[i % 3], reason='들어 \\"보세요\\"')
+                for i in range(count)]
+        return json.dumps(dict(summary='여러 방향', scope='discovery', searches=rows), ensure_ascii=False)
+
+    def ask(self, text, seconds=5, end='response.completed', stall=0, status=200):
+        def lines():
+            for i in range(0, len(text), 40):
+                yield ('data: ' + json.dumps(dict(type='response.output_text.delta', delta=text[i:i + 40]))).encode()
+            time.sleep(stall)
+            yield ('data: ' + json.dumps(dict(type=end))).encode()
+        response = MagicMock(ok=status == 200, status_code=status)
+        response.iter_lines = lines
+        response.__enter__.return_value = response
+        with music.discovery_budget(), patch('requests.post', return_value=response) as post, \
+                patch.object(music, 'discovery_timeout', return_value=seconds):
+            plan = music.plan_searches('k', 'm', 'x', '', [], [])
+        self.assertTrue(post.call_args.kwargs['json']['stream'])
+        return plan
+
+    def test_complete_plan_is_not_partial(self):
+        plan = self.ask(self.plan())
+        self.assertEqual((len(plan['searches']), plan.get('partial')), (9, None))
+
+    def test_deadline_keeps_complete_leads_and_drops_the_open_one(self):
+        text = self.plan()
+        started = time.monotonic()
+        plan = self.ask(text[:text.index('"T5"', text.index('"T5"') + 1) + 8], seconds=.3, stall=1.5)
+        self.assertLess(time.monotonic() - started, 1)
+        self.assertEqual([s['term'] for s in plan['searches']], ['T0', 'T1', 'T2', 'T3', 'T4'])
+        self.assertEqual({s['direction'] for s in plan['searches']}, set(music.DIRECTIONS))
+        self.assertEqual((plan['partial'], plan['scope'], plan['summary']), (True, 'discovery', '여러 방향'))
+        found = {f'A{i}': [album(i + 1, f'T{i}', f'A{i}')] for i in range(9)}
+        request = dict(direction='x', genre='', goals=[], include_heard=True)
+        with patch.object(music, 'discover_album', side_effect=lambda t, a, _: found[a]), music.discovery_budget():
+            result = select_recordings(plan, request, [], [], {}, False, [], 0, [], '', '', lambda n: {})
+        self.assertEqual(len(result['albums']), 5)
+        self.assertIn('plan time', result['diagnostics']['shortage'])
+
+    def test_output_limit_keeps_complete_leads(self):
+        plan = self.ask(self.plan()[:-60], end='response.incomplete')
+        self.assertEqual((len(plan['searches']), plan['partial']), (8, True))
+
+    def test_nothing_usable_is_still_an_error(self):
+        for text, status in (('{"summary": "x", "searches": [{"term": "T', 200), ('', 200), ('', 500)):
+            with self.assertRaises(music.MusicError):
+                self.ask(text, end='response.incomplete', status=status)
 
 
 class ExplanationTests(unittest.TestCase):

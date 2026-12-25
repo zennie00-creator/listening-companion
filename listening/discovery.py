@@ -192,7 +192,7 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
     orchestral = any(word in music.normalize(request['direction'] + ' ' + request['genre'])
                      for word in ('관현악', '대편성', 'orchestra'))
     limit = music.WIDE if broad else TARGET
-    accepted, shortage = [], []
+    accepted, shortage = [], ['plan time'] if plan.get('partial') else []
 
     def resolve(searches):
         nonlocal accepted, rejected

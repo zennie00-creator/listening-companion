@@ -3,6 +3,7 @@ import base64
 import time
 import json
 import re
+import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import lru_cache
@@ -458,17 +459,90 @@ def brainz_albums(query):
     return result
 
 
+def partial_plan(text):
+    """The complete searches in a JSON plan that was cut off, or None.
+
+    A search that is not closed is dropped: half a name could match the wrong album."""
+    start = re.search(r'"searches"\s*:\s*\[', text)
+    if not start:
+        return None
+    decoder, position, searches = json.JSONDecoder(), start.end(), []
+    while True:
+        position += len(re.match(r'[\s,]*', text[position:])[0])
+        try:
+            row, position = decoder.raw_decode(text, position)
+        except ValueError:
+            break
+        searches.append(row)
+    if not searches:
+        return None
+    plan = {'searches': searches, 'partial': True}
+    for field in ('scope', 'summary'):
+        value = re.search(rf'"{field}"\s*:\s*("(?:[^"\\]|\\.)*")', text[:start.start()])
+        if value:
+            plan[field] = json.loads(value[1])
+    return plan
+
+
+def _streamed_plan(body, headers, seconds):
+    """Read a plan as it is written. At the deadline, keep the searches already complete."""
+    import requests
+    result = {'text': '', 'done': False, 'error': None, 'status': 0}
+
+    def read():
+        try:
+            with requests.post('https://api.openai.com/v1/responses', headers=headers, json=dict(body, stream=True),
+                               timeout=seconds, stream=True) as response:
+                if not response.ok:
+                    result['status'] = response.status_code
+                    return
+                for line in response.iter_lines():
+                    if stop.is_set():
+                        return
+                    if not line.startswith(b'data:') or line[5:].strip() == b'[DONE]':
+                        continue
+                    event = json.loads(line[5:])
+                    if event.get('type') == 'response.output_text.delta':
+                        result['text'] += event.get('delta', '')
+                    elif event.get('type') in ('response.completed', 'response.incomplete', 'response.failed', 'error'):
+                        result['done'] = event['type'] == 'response.completed'
+                        return
+        except Exception as error:  # Reported below, on the caller's thread.
+            result['error'] = error
+
+    # A socket timeout restarts with every chunk, so a slow stream needs its own clock.
+    stop = threading.Event()
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    reader.join(seconds)
+    late = reader.is_alive()
+    stop.set()
+    text = result['text']
+    if result['status']:
+        raise MusicError(f"AI 서비스 응답 오류 ({result['status']}). 입력과 기록은 유지됩니다.")
+    if result['done']:
+        return json.loads(text)
+    plan = partial_plan(text)
+    discovery_event('model plan cut short', late=late, searches=len(plan['searches']) if plan else 0)
+    if not plan:
+        raise ValueError('No complete search before the deadline')
+    return plan
+
+
 def ai_json(key, model, instructions, content, image=None):
     import requests
     message = [{'type': 'input_text', 'text': json.dumps(content, ensure_ascii=False)}]
     if image:
         data, mime = image
         message.append({'type': 'input_image', 'image_url': 'data:' + mime + ';base64,' + base64.b64encode(data).decode()})
-    try:
-        response = requests.post('https://api.openai.com/v1/responses', headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'},
-            json={'model': model, 'store': False,
+    headers = {'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'}
+    body = {'model': model, 'store': False,
                   'input': [{'role': 'developer', 'content': instructions}, {'role': 'user', 'content': message}],
-                  'text': {'format': {'type': 'json_object'}}, 'max_output_tokens': 2600}, timeout=discovery_timeout(40, 20))
+                  'text': {'format': {'type': 'json_object'}}, 'max_output_tokens': 2600}
+    try:
+        if _DISCOVERY.get() is not None and not image:
+            return _streamed_plan(body, headers, discovery_timeout(40, 20))
+        response = requests.post('https://api.openai.com/v1/responses', headers=headers, json=body, timeout=discovery_timeout(40, 20))
         if not response.ok:
             raise MusicError(f'AI 서비스 응답 오류 ({response.status_code}). 입력과 기록은 유지됩니다.')
         payload = response.json()
@@ -546,7 +620,7 @@ def plan_searches(key, model, direction, genre, goals, notes, round_index=0, exc
         f'For scope discovery return {WIDE} searches instead, and give each a direction: '
         'close (a safe match for the request or, if notes are supplied, for their stated likes), '
         'step (one element changed: period, ensemble, composer or performer) or '
-        'new (an unexpected choice that still meets every explicit condition). Use each direction three times. '
+        'new (an unexpected choice that still meets every explicit condition). Write scope and summary before searches, and order the searches close, step, new, repeated three times. '
         'Without notes never say that something is familiar to the user. Keep each discovery reason to one sentence under 60 Korean characters. '
         'If a numbered work is ambiguous or impossible to identify, or constraints need clarification, '
         'return clarification (one Korean question or explanation) with empty searches. Do not guess. '
@@ -632,6 +706,8 @@ def plan_searches(key, model, direction, genre, goals, notes, round_index=0, exc
     if not searches:
         raise MusicError('AI가 유효한 검색 조건을 만들지 못했습니다. 직접 검색해 주세요.')
     plan = {'summary': str(result.get('summary', ''))[:600], 'searches': searches}
+    if result.get('partial') is True:
+        plan['partial'] = True
     if result.get('scope') in ('discovery', 'work_comparison', 'artist_focus', 'exact_album'):
         plan['scope'] = result['scope']
     return plan
