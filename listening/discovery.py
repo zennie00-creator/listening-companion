@@ -321,7 +321,7 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
                 holds = 'other'
             group = ensemble_verdict(album, ensemble, original.get('reason')) if ensemble else 'match'
             text = f"{album.get('title')} {album.get('matchedTrack') or ''}"
-            fault = ('altered or reduced version' if orchestral and music.REDUCED.search(text) else 'another work' if holds == 'other' else 'another performer' if wanted and not credited(album, wanted)
+            fault = ('altered or reduced version' if orchestral and (music.REDUCED.search(text) or music.two_players(album)) else 'another work' if holds == 'other' else 'another performer' if wanted and not credited(album, wanted)
                      else 'other ensemble' if group == 'mismatch' else '')
             if fault:
                 shortage.append(fault)

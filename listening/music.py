@@ -449,8 +449,18 @@ def work_recordings(term, artist, aliases, composer=''):
 # Effects, sound-alikes and mood tracks that carry the title of a work or an album.
 ALTERED = re.compile(r'\bslowed\b|\bsped\b|\b8d audio\b|nightcore|\blo-?fi\b|\bkaraoke\b|\bringtone|\bmusic box\b|\b8-?bit\b|\btribute to\b|\bremix(?:es)?\b', re.I)
 # A reduction of an orchestral work. 'Arr. for Orchestra' is the opposite case.
+GROUP = re.compile(r"orch|philharmon|filarm|symphon|sinfon|kapelle|capella|cappella|camerata|academy|accademia|akademie|ensemble|musici|soloists|solisti|"
+                   r"consort|collegium|concert|players|virtuosi|quartet|quatuor|quintet|trio|choir|chorus|chor\b|festival|opera|theat|society|band\b", re.I)
 REDUCED = re.compile(r'\b(?:two|2) pianos\b|\bpiano (?:duo|duet|version|reduction|transcription)\b|\bfour[- ]hands?\b|\btranscri(?:bed|ptions?)\b(?! for orch)|'
                      r'\b(?:arr(?:\.|anged)?|version) (?:by [^)]*?)?for (?!.{0,20}orch)|\bfor (?:solo )?(?:piano|organ|guitar|accordion)\b(?! (?:and|&) orch)', re.I)
+
+
+
+def two_players(album):
+    """Two people and no group in the credit: a duo recital, even when the album also holds orchestral works."""
+    credit = (album.get('artists') or '').strip()
+    people = [name for name in re.split(r'\s*(?:,|&|\band\b)\s*', credit) if name]
+    return len(people) == 2 and all(1 < len(name.split()) < 4 for name in people) and not GROUP.search(credit)
 
 
 def is_performer(name):
