@@ -473,6 +473,9 @@ def catalogue_recordings(composer, title):
         if (row.get('kind') != 'song' or not credit or credit in credits
                 # The composer's name on a coupling does not make every work on it theirs.
                 or check_work(found, work) != 'match'
+                # Relaxation tracks and recompositions carry the name of the work too, seldom on an album named for its composer.
+                or not names_composer(row.get('collectionName') or '', composer)
+                or re.search(r'recomposed|\bafter [A-Z]|\barr(?:\.|anged)|\bfor (?:guitar|ukulele|saxophone|sleep)|\bsingle$', f"{track} {row.get('collectionName')}", re.I)
                 # An orchestral work by one player is an arrangement.
                 or not (re.search('Sonata|Quartet|Suite', title) or '|' in credit or ',' in row['artistName'])
                 or composer_credit(row['artistName'], row['artistName'], composer)):

@@ -77,6 +77,16 @@ class RealPlanTests(unittest.TestCase):
         plain, _ = run(leads[:1], 'discovery', direction='늦은 밤 재즈', found=found, remaining=5)
         self.assertNotIn('ensembleUnconfirmed', plain['albums'][0])
 
+    def test_a_real_group_with_an_invented_title_is_looked_up_by_name(self):
+        rows = [album(1, 'The Best of the Trio', 'Tord Gustavsen Trio'), album(2, 'Tord Alone', 'Tord Gustavsen'),
+                album(3, 'Opening', 'Tord Gustavsen Trio')]
+        leads = [search('Tord Gustavsen Trio', 'No Such Album'), search('Art Tatum', 'No Such Album Either')]
+        with patch.object(music, 'apple_albums', return_value=rows) as lookup:
+            result, _ = run(leads, 'discovery', direction='늦은 밤 피아노 트리오', found={}, remaining=5)
+            self.assertEqual([('Opening', 'group', '')], [(a['title'], a['direction'], a['reason']) for a in result['albums']])
+            self.assertEqual(['Tord Gustavsen Trio'], [c.args[0] for c in lookup.call_args_list])
+            self.assertEqual([], run(leads, 'discovery', direction='늦은 밤 재즈', found={}, remaining=5)[0]['albums'])
+
     def test_summary_without_searches_is_an_explanation(self):
         with patch.object(music, 'ai_json', return_value=dict(summary='교향곡 99번은 없습니다.', searches=[])):
             plan = music.plan_searches('k', 'm', '모차르트 교향곡 99번', '', [], [])

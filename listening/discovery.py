@@ -90,6 +90,8 @@ def lead_identity(search):
 def verify_lead(search, lead, broad, audio, guide):
     """Ask the catalogues about one lead. Return only releases whose text matches it."""
     def live_catalogue(query, provider):
+        if provider != 'Apple Music' and search.get('groupKnown'):
+            return []  # The group itself is looked up next, which finds more than a second catalogue.
         return music.apple_albums(query) if provider == 'Apple Music' else music.brainz_albums(query)
 
     artist = lead['artist'] or search['artist']
@@ -98,6 +100,8 @@ def verify_lead(search, lead, broad, audio, guide):
         found, origin = [search['editorialReference']], 'reference'
     elif 'named' in search:
         found = music.catalogue_recordings(*search['named'])
+    elif 'group' in search:
+        found = group_albums(search['group'], artist)
     elif 'recording' in search:
         found, origin = [search['recording']], 'reference'
     elif lead['aliases'] and broad:
@@ -117,6 +121,16 @@ def verify_lead(search, lead, broad, audio, guide):
         verified.append(dict(album, catalogueOrigin='reference' if album.get('referenceOnly') else origin,
                              recordedYear=year, recordedBasis=basis))
     return verified
+
+
+def group_albums(ensemble, artist):
+    """Real albums by a group that the plan named with a title no catalogue has."""
+    leader = re.sub(rf"(?:\bthe\b|{ensemble[1]})", ' ', artist, flags=re.I).strip()
+    if not leader:
+        return []
+    return [dict(album, lookedUp=True) for album in music.apple_albums(artist)
+            if music.contains_name(album.get('artists') or '', leader) and ensemble_verdict(album, ensemble) == 'match'
+            and not re.search(r'\b(?:best|essential|anthology|greatest|collection|complete|hits|classics|playlist|tribute|single|ep)\b', album['title'], re.I)][:1]
 
 
 def _verdict(entry, pool, accepted, broad, excluded_ids, excluded_keys, performances=False):
@@ -298,6 +312,8 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
                 errors.append('추천 검색 시간 한도에 도달했습니다. 확인된 후보만 표시합니다.')
                 break
             search = catalogue_lead(original)
+            if broad and ensemble and re.search(ensemble[1], search['artist'], re.I):
+                search['groupKnown'] = True
             lead = lead_identity(search)
             if search != original:
                 music.discovery_event('catalogue spelling', original=original['term'], term=search['term'])
@@ -395,9 +411,19 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
 
     proposed = previous.get('proposed', []) + _proposals(plan) if more else _proposals(plan)
     resolve_twice(plan['searches'])
+
+    def resolve_groups(searches):
+        """Plans often pair a real trio with an album title it never made. Look the group itself up."""
+        if not (broad and ensemble) or len(accepted) >= normal:
+            return
+        names = dict.fromkeys(s['artist'] for s in searches if re.search(ensemble[1], s['artist'], re.I))
+        resolve_twice([dict(term=name, artist=name, reason='', basisIds=[], group=ensemble) for name in names])
+
+    resolve_groups(plan['searches'])
     wants_more = ((broad and len(accepted) < normal)
                   or (len(accepted) < 2 and not any(s.get('workAliases') for s in plan['searches'])))
-    if wants_more and not guide and not any('named' in s for s in plan['searches']) and music.remaining_discovery_time() >= 16:
+    if (wants_more and not guide and not any('named' in s for s in plan['searches'])
+            and music.catalogue_calls() < MAX_CALLS and music.remaining_discovery_time() >= 16):
         tried = ', '.join(s['artist'] + ' / ' + s['term'] for s in plan['searches'])
         direction = request['direction'] + '\n같은 조건에서 앞서 검색한 다음 음반 이외의 후보를 골라주세요: ' + tried
         if broad:
@@ -409,11 +435,12 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
                                                 round_index=round_index + 1, exclude=seen, proposed=proposed)
             proposed += _proposals(alternatives)
             resolve_twice(alternatives['searches'])
+            resolve_groups(alternatives['searches'])
         except MusicError as error:
             errors.append(str(error))
     elif wants_more and not guide and not any('named' in s for s in plan['searches']):
         shortage.append('supplemental plan skipped')
-        music.discovery_event('supplemental plan skipped', reason='less than 16 seconds remaining')
+        music.discovery_event('supplemental plan skipped', reason='no time or lookups left')
     if work and not wanted_years and (not accepted or open_work and len(accepted) < limit) and not any('named' in s for s in plan['searches']):
         # Too few of the proposed performers could be verified; the catalogue may list more recordings of the work.
         from_plan = len(accepted)
@@ -453,6 +480,8 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
         card = explain(album, supported_reason(entry['search']['reason'], album), audio, orchestral)
         if index >= distinct:
             card['direction'] = 'session' if index < distinct + len(extra) else 'unsure'
+        elif 'group' in entry['search']:
+            card['direction'] = 'group'
         elif broad and entry['search'].get('direction'):
             card['direction'] = entry['search']['direction']
         elif album.get('lookedUp') or open_work:

@@ -32,7 +32,7 @@ def artwork(album):
 def badge(album):
     link = html.escape(store_page(album), quote=True)
     return (f'<a href="{link}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:6px 6px 6px 0">'
-            f'<img src="data:image/svg+xml;base64,{_badge()}" alt="Apple Music에서 듣기" height="40" style="display:block;height:40px"></a>')
+            f'<img src="data:image/svg+xml;base64,{_badge()}" alt="Apple Music 앱에서 듣기" height="40" style="display:block;height:40px"></a>')
 
 
 def linked_artwork(album):

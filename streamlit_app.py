@@ -332,7 +332,7 @@ def discover(store, notes, api_key, model):
             st.caption('현재 조건에서 확인한 후보만 표시합니다. 확인되지 않은 후보로 개수를 채우지 않습니다.')
         groups = {'close': '요청에 가까운 음악', 'step': '한 걸음 더', 'new': '새로운 방향',
                   'pick': 'AI 추천', 'other': '같은 곡의 다른 연주', None: '그 밖의 후보',
-                  'session': '판본 비교 후보(녹음 세션 미확인)', 'unsure': '요청 조건 미확인 후보'}
+                  'group': '제안에 나온 연주 단체의 다른 음반', 'session': '판본 비교 후보(녹음 세션 미확인)', 'unsure': '요청 조건 미확인 후보'}
         if any(a.get('direction') in ('close', 'step', 'new') for a in result['albums']):
             st.caption('방향은 ' + ('이번 요청과 반영에 동의한 내 기록' if result.get('personalized') else '이번 요청만')
                        + '을 바탕으로 AI가 나눈 제안입니다.')
@@ -344,6 +344,8 @@ def discover(store, notes, api_key, model):
                 st.markdown('#### ' + groups[heading])
                 if heading == 'other':
                     st.caption('AI가 고른 음반이 아니라 카탈로그에서 직접 찾았습니다. 수록곡은 확인했지만, 요청의 다른 조건과 맞는지는 확인하지 않았습니다.')
+                elif heading == 'group':
+                    st.caption('AI가 적은 음반명은 카탈로그에서 확인하지 못해, 같은 연주 단체의 실제 음반을 대신 찾았습니다. 편성은 확인했지만 분위기 등 다른 조건과 맞는지는 확인하지 않았습니다.')
                 elif heading == 'session':
                     st.caption('위 음반과 연주자·작품이 같습니다. 다른 녹음인지 재발매인지 카탈로그로는 알 수 없어 확인된 추천 수에 넣지 않았습니다.')
                 elif heading == 'unsure':
