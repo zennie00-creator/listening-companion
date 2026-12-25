@@ -14,6 +14,7 @@ from .experience import album_identity
 from .identity import (catalogue_words, composer_key, contains_name, edition_keys, normalize, performer_key,
                        recorded_year, reference_work_keys, work_keys)
 from .links import MusicError, manual_album
+from .query import catalogue_english
 
 
 @lru_cache(maxsize=None)
@@ -291,20 +292,12 @@ def collection_metadata(albums):
     return [verified[key] for key in albums if key in verified]
 
 
-# Authority spellings for localized credits used by the editorial catalogue.
-# Unknown localized names need a separate canonical credit from the planner.
-_CREDIT_ALIASES = {
-    '길버트 카플란': 'Gilbert Kaplan', '카를로스 클라이버': 'Carlos Kleiber',
-    '이반 피셔': 'Iván Fischer', '사이먼 래틀': 'Simon Rattle',
-    '게오르그 솔티': 'Georg Solti', '세르지우 첼리비다케': 'Sergiu Celibidache',
-}
-
-
 def catalogue_credit(search):
     principal = re.split(r'\s+·\s+', search['artist'])[0].strip()
     if not re.search('[가-힣]', principal):
         return principal
-    canonical = _CREDIT_ALIASES.get(principal) or search.get('catalogueArtist')
+    # The table wins over the plan, whose spelling is an unchecked suggestion.
+    canonical = catalogue_english(principal) or search.get('catalogueArtist')
     if isinstance(canonical, str) and canonical.strip() and not re.search('[가-힣]', canonical):
         return canonical.strip()[:160]
     return ''

@@ -7,6 +7,7 @@ from listening.candidates import Candidate, compare_local
 from listening.discovery import choose, lead_identity, select_recordings
 from listening.explanation import explain
 from listening.identity import edition_keys, recorded_year, shared_edition, soloists, work_keys
+from listening.query import catalogue_english, search_terms
 from scripts.qa_roon import album_observations
 
 SOUND = '새로운 대편성 관현악의 타격감과 잔향'
@@ -183,6 +184,40 @@ class ExplanationTests(unittest.TestCase):
         self.assertEqual((named['matchedTrack'], named['trackNamesTitle']), (rows[1]['trackName'], True))
         example = dict(album(1, 'Showpieces', 'Orchestra'), **music.release_track({'id': 'itunes-us-1'}, 'Orchestra', 'Showpieces'))
         self.assertEqual(Candidate.catalogue(example).evidence, 'release')
+
+
+class CatalogueLanguageTests(unittest.TestCase):
+    def test_known_names_become_catalogue_spelling(self):
+        for korean, english in {
+            '말러 교향곡 2번': 'Mahler Symphony No. 2', '말러 교향곡 제2번 부활': 'Mahler Symphony No. 2 Resurrection',
+            '카라얀 베토벤 교향곡 9번': 'Karajan Beethoven Symphony No. 9', '스트라빈스키 불새': 'Stravinsky Firebird',
+            '라흐마니노프 피아노 협주곡 2번': 'Rachmaninoff Piano Concerto No. 2', '바흐 골드베르크 변주곡': 'Bach Goldberg Variations',
+        }.items():
+            self.assertEqual(catalogue_english(korean), english)
+            self.assertEqual(search_terms(korean), [english, korean])
+        self.assertEqual(search_terms('Mahler 2'), ['Mahler 2'])
+
+    def test_unknown_korean_is_never_half_translated(self):
+        for text in ('모르는가수 교향곡 2번', '피아니스트 연주', '말러를 좋아하는 밤'):
+            self.assertEqual(catalogue_english(text), '')
+            self.assertEqual(search_terms(text), [text])
+
+    def test_korean_plan_is_searched_and_compared_in_catalogue_spelling(self):
+        row = album(1, 'Mahler 2', 'Gilbert Kaplan', 'Symphony No. 2: I')
+        lead = search('길버트 카플란', '말러 교향곡 2번', composer='말러', workAliases=['교향곡 2번'])
+        with patch.object(music, 'work_recordings', return_value=[row]) as lookup, music.discovery_budget():
+            result = select_recordings(dict(scope='work_comparison', searches=[lead]),
+                                       dict(direction='말러', genre='', goals=[], include_heard=True), [], [], {}, False,
+                                       [], 0, [], '', '', lambda n: {})
+        self.assertEqual(lookup.call_args.args, ('Mahler Symphony No. 2', 'Gilbert Kaplan', ['Symphony No. 2'], 'Mahler'))
+        self.assertEqual(len(result['albums']), 1)
+
+    def test_unknown_korean_credit_gets_one_original_lookup(self):
+        result, _ = run([search('모르는 연주자', 'Album')], 'discovery', found={})
+        self.assertIn('unresolved credit', result['diagnostics']['shortage'])
+        found = {'모르는 연주자': [album(1, 'Album', '모르는 연주자')]}
+        result, _ = run([search('모르는 연주자', 'Album')], 'discovery', found=found)
+        self.assertEqual(len(result['albums']), 1)
 
 
 class ContractTests(unittest.TestCase):

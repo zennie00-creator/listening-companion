@@ -1,0 +1,78 @@
+"""Korean search text in the spelling that US catalogues and Roon list.
+
+This is a table of canonical names, not a translation. If any Korean word is not in
+the table the English form stays empty, because half-translated text finds the wrong
+music. Callers search the English form first and may retry the original once."""
+import re
+import unicodedata
+from .identity import _COMPOSERS, _TITLES
+
+HANGUL = re.compile('[가-힣]')
+
+_NAMES = {'라흐마니노프': 'Rachmaninoff', '림스키코르사코프': 'Rimsky-Korsakov', '생상스': 'Saint-Saëns',
+          '드보르작': 'Dvořák', '드보르자크': 'Dvořák', '야나체크': 'Janáček', '바르톡': 'Bartók',
+          '차이코프스키': 'Tchaikovsky', '차이콥스키': 'Tchaikovsky', '라흐마니노브': 'Rachmaninoff',
+          '무소르그스키': 'Mussorgsky', '리하르트 슈트라우스': 'Richard Strauss', '요한 슈트라우스': 'Johann Strauss'}
+PERFORMERS = {
+    '길버트 카플란': 'Gilbert Kaplan', '카를로스 클라이버': 'Carlos Kleiber',
+    '이반 피셔': 'Iván Fischer', '사이먼 래틀': 'Simon Rattle',
+    '게오르그 솔티': 'Georg Solti', '세르지우 첼리비다케': 'Sergiu Celibidache',
+    '헤르베르트 폰 카라얀': 'Herbert von Karajan', '카라얀': 'Karajan', '레너드 번스타인': 'Leonard Bernstein',
+    '번스타인': 'Bernstein', '클라우디오 아바도': 'Claudio Abbado', '아바도': 'Abbado', '래틀': 'Rattle',
+    '솔티': 'Solti', '첼리비다케': 'Celibidache', '카플란': 'Kaplan', '오스모 벤스케': 'Osmo Vänskä',
+    '빌헬름 푸르트벵글러': 'Wilhelm Furtwängler', '푸르트벵글러': 'Furtwängler', '마리스 얀손스': 'Mariss Jansons',
+    '베르나르트 하이팅크': 'Bernard Haitink', '하이팅크': 'Haitink', '피에르 불레즈': 'Pierre Boulez',
+    '글렌 굴드': 'Glenn Gould', '빌 에반스': 'Bill Evans', '키스 자렛': 'Keith Jarrett', '마일스 데이비스': 'Miles Davis',
+    '빈 필하모닉': 'Wiener Philharmoniker', '빈 필': 'Wiener Philharmoniker',
+    '베를린 필하모닉': 'Berliner Philharmoniker', '베를린 필': 'Berliner Philharmoniker',
+}
+_FORMS = {'피아노 협주곡': 'Piano Concerto', '바이올린 협주곡': 'Violin Concerto', '첼로 협주곡': 'Cello Concerto',
+          '피아노 소나타': 'Piano Sonata', '바이올린 소나타': 'Violin Sonata', '첼로 소나타': 'Cello Sonata',
+          '현악 사중주': 'String Quartet', '현악사중주': 'String Quartet', '피아노 삼중주': 'Piano Trio',
+          '무반주 첼로 모음곡': 'Cello Suite', '교향곡': 'Symphony'}
+# Titles that catalogues print as nicknames beside the numbered work.
+_NICKNAMES = {'부활': 'Resurrection', '월광': 'Moonlight', '주피터': 'Jupiter', '신세계로부터': 'New World',
+              '신세계': 'New World', '합창': 'Choral', '영웅': 'Eroica', '전원': 'Pastoral', '비창': 'Pathétique',
+              '거인': 'Titan', '운명 교향곡': 'Symphony No. 5', '황제': 'Emperor', '사계': 'Four Seasons', '마태 수난곡': 'St. Matthew Passion'}
+
+
+def _names():
+    table = {korean: _NAMES.get(korean, latin.title()) for korean, latin in _COMPOSERS.items()}
+    return {**table, **_NAMES, **PERFORMERS, **_NICKNAMES}
+
+
+_TABLE = _names()
+
+
+def _is_word(text, start, end):
+    """A name must stand alone: '리스트' is not the end of '피아니스트'."""
+    return (start == 0 or not HANGUL.match(text[start - 1])) and (end == len(text) or not HANGUL.match(text[end]))
+
+
+def _replace(text, korean, english):
+    pattern = re.compile(r'\s*'.join(map(re.escape, korean.split())))
+    return pattern.sub(lambda m: f' {english} ' if _is_word(text, *m.span()) else m[0], text)
+
+
+def catalogue_english(text):
+    """Canonical English form, the text itself if it has no Korean, or '' if unsure."""
+    text = unicodedata.normalize('NFC', text or '').strip()
+    if not HANGUL.search(text):
+        return text
+    for pattern, title in _TITLES:
+        if re.search('[가-힣]', pattern):
+            text = re.sub(pattern, f' {title} ', text, flags=re.I)
+    for korean in sorted(_FORMS, key=len, reverse=True):
+        # The number belongs to the form: 교향곡 2번, 교향곡 제2번.
+        text = re.sub(r'\s*'.join(map(re.escape, korean.split())) + r'\s*(?:제\s*)?(\d+)\s*번',
+                      rf' {_FORMS[korean]} No. \1 ', text)
+        text = _replace(text, korean, _FORMS[korean])
+    for korean in sorted(_TABLE, key=len, reverse=True):
+        text = _replace(text, korean, _TABLE[korean])
+    return '' if HANGUL.search(text) else ' '.join(text.split())
+
+
+def search_terms(text):
+    """Queries to try in order for every provider: canonical English, then the original."""
+    original = (text or '').strip()
+    return list(dict.fromkeys(filter(None, (catalogue_english(original), original))))

@@ -11,6 +11,7 @@ from .experience import album_identity
 from .explanation import explain
 from .identity import edition_keys, performer_key, reference_work_keys, shared_edition, soloists, work_keys
 from .links import MusicError
+from .query import catalogue_english
 from .store import now
 
 TARGET = 3
@@ -30,10 +31,21 @@ def exclusions(request, notes, reactions, seen, prior_keys, note_to_album):
     return ids, keys
 
 
+def catalogue_lead(search):
+    """The same lead in catalogue spelling. Korean without a known form is kept."""
+    lead = dict(search)
+    for field in ('term', 'albumTitle', 'composer'):
+        if lead.get(field):
+            lead[field] = catalogue_english(lead[field]) or lead[field]
+    if lead.get('workAliases'):
+        lead['workAliases'] = list(dict.fromkeys(catalogue_english(a) or a for a in lead['workAliases']))
+    return lead
+
+
 def lead_identity(search):
     composer, aliases = music.classical_work(search)
     artist = music.catalogue_credit(search)
-    return dict(artist=artist, artist_key=music.normalize(artist), composer=composer, aliases=aliases,
+    return dict(artist=artist, artist_key=music.normalize(artist or search['artist']), composer=composer, aliases=aliases,
                 works=work_keys(composer, aliases or [search.get('albumTitle') or search['term']]))
 
 
@@ -141,14 +153,17 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
     def resolve(searches):
         nonlocal accepted, rejected
         ordered = music.varied_searches(searches, broad)
-        for search in sorted(ordered, key=lambda lead: 'editorialReference' in lead or 'recording' in lead):
+        for original in sorted(ordered, key=lambda lead: 'editorialReference' in lead or 'recording' in lead):
             if len(accepted) >= TARGET:
                 break
             if music.remaining_discovery_time() < 1:
                 shortage.append('time budget')
                 errors.append('추천 검색 시간 한도에 도달했습니다. 확인된 후보만 표시합니다.')
                 break
+            search = catalogue_lead(original)
             lead = lead_identity(search)
+            if search != original:
+                music.discovery_event('catalogue spelling', original=original['term'], term=search['term'])
             # Skip lookups that selection would reject anyway.
             if broad and any(lead['works'] & _works(entry) for entry in accepted):
                 music.discovery_event('repeated composition', term=search['term'])
@@ -158,10 +173,10 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
                 continue
             music.discovery_event('lead', term=search['term'], artist=search['artist'],
                                   title=search.get('albumTitle'), aliases=search.get('workAliases', []))
-            if not lead['artist'] and broad:
-                shortage.append('unresolved credit')
+            if not lead['artist']:
+                # One lookup with the original Korean credit; it can only match a
+                # release that is itself credited in Korean.
                 music.discovery_event('unresolved catalogue credit', artist=search['artist'])
-                continue
             if broad and 'editorialReference' in search and not lead['aliases']:
                 # Dated references are applied only after live leads have run.
                 music.discovery_event('editorial lead deferred')
@@ -173,7 +188,7 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
                 errors.append(str(error))
                 continue
             if not found:
-                shortage.append('no catalogue match')
+                shortage.append('no catalogue match' if lead['artist'] else 'unresolved credit')
             before = len(accepted)
             pool.extend(dict(album=album, lead=lead, search=search) for album in found)
             accepted, rejected = choose(pool, broad, excluded_ids, excluded_keys)

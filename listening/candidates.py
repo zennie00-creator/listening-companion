@@ -3,7 +3,7 @@
 Empty fields mean the provider did not supply the value. A Browse display match is
 weaker than a release identity, so it can never carry a recording, work or session."""
 from dataclasses import dataclass, asdict
-from .music import normalize
+from .identity import normalize, performer_key
 
 EVIDENCE = ('display', 'release', 'track', 'reference')
 
@@ -66,13 +66,15 @@ class Candidate:
         return asdict(self)
 
 
+def display_key(row):
+    """Displayed title and credits. Credit order and separators differ by provider."""
+    return normalize(row.title), performer_key(row.credits)
+
+
 def compare_local(candidates, observations):
     """Keep external rank and identity. Attach a unique local display match only."""
-    def key(row):
-        return normalize(row.title), normalize(row.credits)
-
-    external = [key(c) for c in candidates]
-    local = [key(c) for c in observations]
+    external = [display_key(c) for c in candidates]
+    local = [display_key(c) for c in observations]
     rows = []
     for candidate, pair in zip(candidates, external):
         match = all(pair) and external.count(pair) == 1 and local.count(pair) == 1

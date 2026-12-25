@@ -3,8 +3,7 @@ import argparse
 import json
 from collections import Counter
 from pathlib import Path
-from listening.candidates import Candidate, compare_local
-from listening.identity import normalize
+from listening.candidates import Candidate, compare_local, display_key
 
 
 def album_observations(rows, album_list, query=None):
@@ -23,7 +22,7 @@ def album_observations(rows, album_list, query=None):
             if item.get('hint') in ('action', 'action_list', 'header'):
                 continue
             seen = Candidate.browse_album(item, row['observedAt'])
-            key = (normalize(seen.title), normalize(seen.credits))
+            key = display_key(seen)
             local[key] += 1
             first.setdefault(key, seen)
         counts |= local
@@ -37,6 +36,7 @@ def main():
     parser.add_argument('--case', required=True)
     parser.add_argument('--album-list', required=True, help='Exact title of an album-level list you verified in Roon')
     parser.add_argument('--query', help='Only rows captured for this probe query')
+    parser.add_argument('--counts', action='store_true', help='Print match counts without titles or identifiers')
     args = parser.parse_args()
     results = [r for r in map(json.loads, args.discovery_jsonl.read_text().splitlines()) if r['case'] == args.case]
     if len(results) != 1:
@@ -46,6 +46,13 @@ def main():
     observations = album_observations(rows, args.album_list, args.query)
     if observations is None:
         parser.error('Album-level list missing from probe capture')
+    if args.counts:
+        # Safe to share: no titles, credits, identifiers or paths.
+        rows, titles = compare_local(cards, observations), {display_key(o)[0] for o in observations}
+        print(json.dumps(dict(case=args.case, cards=len(cards), roon_albums=len(observations),
+                              title_and_credit_matches=sum(r['roon_display_match'] for r in rows),
+                              title_only_matches=sum(display_key(c)[0] in titles for c in cards)), ensure_ascii=False))
+        return
     for mode, evidence in [('OFF', []), ('ON', observations)]:
         print(json.dumps({mode: compare_local(cards, evidence)}, ensure_ascii=False))
 

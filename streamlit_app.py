@@ -9,6 +9,7 @@ from urllib.parse import urlsplit, quote
 import streamlit as st
 from PIL import Image
 from listening.discovery import select_recordings
+from listening.query import search_terms
 from listening.auth import setting, valid_password, valid_secret_password
 from listening.store import Store, Conflict, now
 from listening.notion_store import NotionStore, NotionError
@@ -352,9 +353,16 @@ def search_panel(prefix, allow_choose=False, initial_query='', album_key='chosen
     if find and query.strip():
         try:
             with st.spinner('카탈로그에서 확인하고 있습니다…'):
-                st.session_state[prefix + '_results'] = catalogue(query.strip(), provider)
+                for term in search_terms(query):
+                    results = catalogue(term, provider)
+                    if results:
+                        break
+                st.session_state[prefix + '_results'] = results
+                st.session_state[prefix + '_term'] = term
         except MusicError as error:
             st.error(str(error))
+    if st.session_state.get(prefix + '_term', query.strip()) != query.strip():
+        st.caption('카탈로그 표기로 검색 · ' + st.session_state[prefix + '_term'])
     for album in st.session_state.get(prefix + '_results', []):
         if allow_choose:
             render_candidate(album, prefix + album['id'])
