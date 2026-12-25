@@ -59,7 +59,7 @@ class MeterTests(unittest.TestCase):
         meter = self.meter(reply=reply)
         image = dict(type='input_image', image_url='data:image/jpeg;base64,' + 'A' * 5_000_000)
         response = meter(live.ENDPOINT, json=dict(BODY, input=[dict(role='user', content=[image])]))
-        self.assertLess(meter.spent(), .002)
+        self.assertLess(meter.spent(), .003)
         response.json()
         self.assertAlmostEqual(.00025, meter.spent())
 

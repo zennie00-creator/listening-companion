@@ -3,8 +3,11 @@
 Every request to OpenAI is written to a ledger before it is sent, so the limit
 also holds across restarts. No listening notes are sent. The key is never read
 here: a placeholder is used, and the network proxy adds the saved credential.
+
+--code runs another checkout of the app, such as a small PR, with these same cases.
 """
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -15,12 +18,22 @@ from unittest.mock import patch
 
 import requests
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from scripts.qa_discovery import CASES, run  # noqa: E402
+HERE = Path(__file__).resolve().parents[1]
+
+
+def load_cases(code):
+    """This checkout's cases, driving the app in the folder `code`."""
+    sys.path.insert(0, str(code))
+    spec = importlib.util.spec_from_file_location('qa_cases', HERE / 'scripts' / 'qa_discovery.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.ROOT = Path(code)
+    return module
+
 
 PLAN = ('wide-orchestral', 'wide-jazz', 'trio', 'sound', 'karajan-nine', 'missing')
 PRICES = {'gpt-4.1-mini': (.40, 1.60), 'gpt-6-luna': (.10, .50)}  # USD per million tokens, 2026-12-25.
-IMAGE_TOKENS = 5000
+IMAGE_TOKENS = 10000  # Reported so far: 1319 to 2431.
 ENDPOINT = 'https://api.openai.com/v1/responses'
 
 
@@ -67,7 +80,9 @@ class Meter:
 
         def record(reply, end):
             usage = reply.get('usage') or {}
-            row.update(usage=usage, end=end, seconds=round(time.monotonic() - started, 2))
+            # The plan itself, to judge the model apart from catalogue refusals.
+            text = ''.join(part.get('text', '') for item in reply.get('output') or [] for part in item.get('content') or [])
+            row.update(answered_by=reply.get('model'), reason=reply.get('incomplete_details'), text=text, usage=usage, end=end, seconds=round(time.monotonic() - started, 2))
             if usage:
                 row['cost'] = (usage['input_tokens'] * price[0] + usage['output_tokens'] * price[1]) / 1e6
             self.save()
@@ -95,16 +110,19 @@ if __name__ == '__main__':
     parser.add_argument('--ledger', required=True)
     parser.add_argument('--limit', type=int, default=24)
     parser.add_argument('--dollars', type=float, default=.15)
+    parser.add_argument('--repeat', type=int, default=1)
+    parser.add_argument('--code', type=Path, default=HERE, help='checkout of the app to test')
     parser.add_argument('--approved', action='store_true', help='the owner approved this cost')
     args = parser.parse_args()
     if not args.approved:
         parser.error('This makes paid calls. Get the owner\'s approval first.')
+    qa = load_cases(args.code.resolve())
     meter = Meter(args.ledger, args.limit, args.dollars, args.effort)
     with patch.dict(os.environ, {'OPENAI_API_KEY': os.environ.get('OPENAI_API_KEY') or 'placeholder', 'OPENAI_MODEL': args.model}), \
             patch('requests.post', meter):
-        for name in args.cases:
+        for attempt, name in [(i + 1, name) for i in range(args.repeat) for name in args.cases]:
             before = len(meter.rows)
-            result = run(name, True)
-            print(json.dumps(dict(result, model=args.model, request=CASES[name][0], calls=meter.rows[before:]),
+            result = qa.run(name, True)
+            print(json.dumps(dict(result, model=args.model, attempt=attempt, code=str(args.code), request=qa.CASES[name][0], calls=meter.rows[before:]),
                              ensure_ascii=False), flush=True)
     print(json.dumps(dict(total_calls=len(meter.rows), dollars=round(meter.spent(), 5))), file=sys.stderr)
