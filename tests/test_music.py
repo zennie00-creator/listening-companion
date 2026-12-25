@@ -175,3 +175,18 @@ class DiscoveryQualityTests(unittest.TestCase):
         planner.return_value=dict(scope='discovery',searches=[dict(search,artist='Different Artist')])
         plan=plan_searches('test','test',direction,'클래식',[],[])
         self.assertNotIn('editorialReference',plan['searches'][0])
+
+    def test_display_credit_removed_only_if_it_matches_proposed_artist(self):
+        from listening.music import discover_album
+        from unittest.mock import Mock
+        lookup = Mock(return_value=[dict(title='Pictures', artists='Example Orchestra')])
+        self.assertTrue(discover_album('Pictures — Example Orchestra','Example Orchestra',lookup))
+        lookup.assert_called_once_with('Pictures Example Orchestra','Apple Music')
+        self.assertFalse(discover_album('Pictures — Another Work','Example Orchestra',lookup))
+
+    def test_broad_comparison_prefers_new_work_as_well_as_new_credit(self):
+        from listening.music import varied_searches
+        leads = [dict(artist=a, term=w, composer='Example', workAliases=[w])
+                 for a, w in [('First', 'Alpha'), ('Second', 'Alpha'), ('Third', 'Beta')]]
+        self.assertEqual(varied_searches(leads, True), [leads[0], leads[2], leads[1]])
+        self.assertEqual(varied_searches(leads, False), leads)

@@ -54,12 +54,33 @@ _DISCOVERY = ContextVar('discovery_budget', default=None)
 
 
 @contextmanager
-def discovery_budget(seconds=40):
-    token = _DISCOVERY.set({'deadline': time.monotonic() + seconds, 'brainz_failed': False})
+def discovery_budget(seconds=30):
+    start = time.monotonic()
+    events = []
+    token = _DISCOVERY.set({'start': start, 'deadline': start + seconds, 'brainz_failed': False, 'events': events})
     try:
-        yield
+        yield events
     finally:
         _DISCOVERY.reset(token)
+
+
+def discovery_event(stage, **fields):
+    state = _DISCOVERY.get()
+    if state is not None:
+        state['events'].append(dict(stage=stage, seconds=round(time.monotonic()-state['start'], 2), **fields))
+
+
+def catalogue_get(url, **kwargs):
+    import requests
+    params = kwargs['params']
+    query = params.get('query') or params.get('term') or params.get('id', '')
+    try:
+        response = requests.get(url, **kwargs)
+    except requests.RequestException as error:
+        discovery_event(urlsplit(url).path, query=query, status=type(error).__name__, timeout=kwargs['timeout'])
+        raise
+    discovery_event(urlsplit(url).path, query=query, status=response.status_code, timeout=kwargs['timeout'])
+    return response
 
 
 def remaining_discovery_time():
@@ -98,12 +119,19 @@ def performer_key(credit):
 def varied_searches(searches, broad):
     if not broad:
         return searches
-    selected, repeated, seen = [], [], set()
+    selected, repeated = [], []
+    seen_artists, seen_works = set(), set()
     for search in searches:
-        key = normalize(search.get('artist', ''))
-        if key and key not in seen:
+        artist = normalize(search.get('artist', ''))
+        aliases = search.get('workAliases', [])
+        if aliases and search.get('composer'):
+            works = {(normalize(search['composer']), normalize(alias)) for alias in aliases}
+        else:
+            works = {('', normalize(search.get('albumTitle') or search['term']))}
+        if artist and artist not in seen_artists and not works.intersection(seen_works):
             selected.append(search)
-            seen.add(key)
+            seen_artists.add(artist)
+            seen_works.update(works)
         else:
             repeated.append(search)
     return selected + repeated
@@ -211,12 +239,13 @@ def recording_evidence(album):
 def apple_search(query, entity):
     import requests
     try:
-        response = requests.get('https://itunes.apple.com/search',
+        response = catalogue_get('https://itunes.apple.com/search',
             params={'term': query[:160], 'entity': entity, 'limit': 32 if entity == 'song' else 16, 'country': 'us'}, timeout=discovery_timeout(15, 6))
         response.raise_for_status()
         rows = response.json()
         if not isinstance(rows, dict) or not isinstance(rows.get('results'), list):
             raise ValueError('Unknown catalogue response')
+        discovery_event('Apple rows', count=len(rows['results']))
         return rows['results']
     except (requests.RequestException, ValueError):
         raise MusicError('Apple 카탈로그에 연결하지 못했습니다. 주소 직접 연결도 사용할 수 있습니다.') from None
@@ -250,7 +279,7 @@ def collection_metadata(albums):
     import requests
     ids = [album_identity(key) for key in albums]
     try:
-        response = requests.get('https://itunes.apple.com/lookup',
+        response = catalogue_get('https://itunes.apple.com/lookup',
                                 params={'country': 'us', 'id': ','.join(ids)}, timeout=discovery_timeout(15, 6))
         response.raise_for_status()
         rows = response.json()['results']
@@ -291,6 +320,7 @@ def work_recordings(term, artist, aliases, composer=''):
                                         for field in ('collectionName', 'trackName', 'composerName', 'artistName')):
                     continue
                 albums.setdefault(album['id'], dict(album, matchedTrack=title, matchedArtists=row['artistName']))
+        discovery_event('work filter', query=query, matched=len(albums))
         if albums:
             return collection_metadata(albums)
     return []
@@ -304,7 +334,7 @@ def brainz_albums(query):
     attempts = 1 if state else 3
     try:
         for attempt in range(attempts):
-            response = requests.get('https://musicbrainz.org/ws/2/release/', params={'query': query, 'fmt': 'json', 'limit': 8},
+            response = catalogue_get('https://musicbrainz.org/ws/2/release/', params={'query': query, 'fmt': 'json', 'limit': 8},
                 headers={'User-Agent': 'ListeningCompanion/1.0 (https://github.com/zennie00-creator/listening-companion)'}, timeout=discovery_timeout(15, 5))
             if response.status_code not in (429, 503) or attempt == attempts - 1:
                 break
@@ -314,6 +344,7 @@ def brainz_albums(query):
             time.sleep(max(1 + attempt, int(delay or 0)))
         response.raise_for_status()
         rows = response.json().get('releases', [])
+        discovery_event('MusicBrainz rows', count=len(rows))
     except (requests.RequestException, ValueError):
         if state:
             state['brainz_failed'] = True
@@ -354,6 +385,14 @@ def ai_json(key, model, instructions, content, image=None):
 
 def discover_album(title, artist, lookup):
     """Resolve a proposed album against actual release titles and credits."""
+    # Plans sometimes put the release credit at either end of a display title.
+    # Strip only a delimited, exact copy; keep the artist check independent.
+    parts = re.split(r'\s+(?:—|–|-|\|)\s+', title)
+    if len(parts) == 2:
+        if normalize(parts[1]) == normalize(artist):
+            title = parts[0]
+        elif normalize(parts[0]) == normalize(artist):
+            title = parts[1]
     query = f'{title} {artist}'
     error = None
     for provider in ('Apple Music', 'MusicBrainz'):
@@ -366,6 +405,7 @@ def discover_album(title, artist, lookup):
             continue
         matches = [row for row in rows if contains_name(row['title'], title)
                    and contains_name(row['artists'], artist)]
+        discovery_event('release filter', provider=provider, rows=len(rows), matched=len(matches))
         if matches:
             # Prefer the requested principal credit to a guest on another artist's
             # same-titled release. Edition suffixes do not change that preference.
@@ -382,7 +422,7 @@ def discover_album(title, artist, lookup):
 
 def plan_searches(key, model, direction, genre, goals, notes, round_index=0, exclude=None):
     options = recording_options(direction, exclude or [])
-    references = editorial_options(direction, genre, goals)
+    references = editorial_options(direction, genre, goals) if round_index == 0 else []
     result = ai_json(key, model,
         'Return JSON with summary (Korean), scope (discovery, work_comparison, artist_focus or exact_album), '
         'and searches (1-4 objects with term, artist, reason, basisIds). '
@@ -393,6 +433,8 @@ def plan_searches(key, model, direction, genre, goals, notes, round_index=0, exc
         'not a restatement of the request or an assertion about the recording. If unsure of a specific cue, omit reason. '
         'Do not assert a venue, engineer, recording quality or critical opinion. '
         'editorialReferenceHints contains optional numbered catalogue titles and credits with independent editorial material available inside the app. '
+        'For broad discovery prioritize independent, searchable leads outside the reference list. '
+        'Use one principal credit in the catalogue language; keep artist and title in separate fields. '
         'When an exact listed reference is relevant, return its editorialOption number, the corresponding albumTitle and artist exactly as listed. '
         'Use the hints as leads only when relevant, not proof of sound quality. Never invent a source. '
         'Use positive preference evidence from notes including sonicNotes; name the musical difference in reason. '
@@ -419,7 +461,7 @@ def plan_searches(key, model, direction, genre, goals, notes, round_index=0, exc
         'opinions from one listener do not apply to other people. Having heard an album does not imply liking it. '
         'Use new artists/searches on later rounds and avoid previously seen candidates. Do not use record IDs in prose.',
         {'direction': direction[:3000], 'genre': genre[:80], 'goals': goals, 'round': round_index, 'previouslySeenCatalogueIds': (exclude or [])[-200:],
-         'editorialReferenceHints': editorial_reference_hints(direction, genre, goals),
+         'editorialReferenceHints': editorial_reference_hints(direction, genre, goals) if references else [],
          'recordingOptions': [{'option': i, 'album': a['title'], 'artists': a['artists'], 'track': a['matchedTrack']}
                               for i, a in enumerate(options, 1)],
          'notes': [{'id': n['id'], 'kind': n.get('kind'), 'content': n.get('content', '')[:1200], 'albumTitle': n.get('albumTitle'), 'musicalNotes': (n.get('musicalNotes') or '')[:600], 'sonicNotes': (n.get('sonicNotes') or '')[:600]} for n in notes[:40]]})

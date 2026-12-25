@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import tempfile
+import time
 from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
@@ -33,6 +34,7 @@ jazz = releases([('Waltz for Debby', 'Bill Evans', '피아노 프레이즈 사�
 orchestral = releases([('The Rite of Spring', 'Minnesota Orchestra', '총주에서 현악의 리듬과 북의 어택을 따로 따라가 보세요.'),
                        ('Respighi', 'Minnesota Orchestra', '금관이 들어온 뒤에도 현의 움직임이 들리는지 비교해 보세요.')])
 CASES.update({
+    'karajan-nine': ('카라얀이 서로 다른 시기에 녹음한 베토벤 교향곡 9번을 비교해 주세요. 같은 녹음의 재발매는 한 번만 포함하고, 원 녹음 시기를 구분한 근거도 알려주세요.', '클래식', None),
     'mahler': ('말러 교향곡 2번 부활의 서로 다른 녹음 3개를 비교해서 듣고 싶어. 지휘와 음향 특성의 차이도 알려줘.', '클래식', mahler),
     'sound': ('대편성 관현악에서 총주의 현악기가 뭉개지지 않고, 타악기의 양감보다는 타격감과 잔향이 잘 느껴지는 음반을 추천해줘.', '클래식', orchestral),
     'trio': ('늦은 밤에 피아노 트리오를 듣고 싶어. 약간의 긴장감과 연주자 사이의 상호작용은 좋지만 지나치게 격렬한 음악은 피하고 싶어.', '재즈', jazz),
@@ -50,8 +52,18 @@ CASES.update({
 })
 
 
+# Reproduce display-title formatting independently of model availability.
+CASES['sound-display-title'] = (*CASES['sound'][:2], [
+    dict(term=t, albumTitle=f'{t} — {a}', artist=a, reason='총주 뒤 타악기의 감쇠를 비교해 보세요.')
+    for t, a in [('The Rite of Spring', 'Minnesota Orchestra'), ('The Planets', 'Adrian Boult'),
+                 ('Pictures at an Exhibition', 'Chicago Symphony Orchestra')]
+])
+
+
 def run(case, live, profile=None, personalized=False):
     direction, genre, proposal = CASES[case]
+    if proposal is None and not live:
+        raise ValueError(f'{case} requires --live-ai')
     with tempfile.TemporaryDirectory() as folder, ExitStack() as stack:
         env = dict(LC_DEPLOYMENT_MODE='local', STORAGE_BACKEND='postgres', DATABASE_URL='sqlite:///'+folder+'/qa.db')
         if not live:
@@ -71,10 +83,13 @@ def run(case, live, profile=None, personalized=False):
         next(w for w in app.text_area if w.label=='오늘 듣고 싶은 음악').set_value(direction)
         next(w for w in app.text_input if w.label.startswith('듣고 싶은 장르')).set_value(genre)
         next(w for w in app.checkbox if w.label.startswith('내 감상')).set_value(personalized)
+        next(w for w in app.checkbox if w.label=='이번 요청을 감상 방향으로 저장').uncheck()
+        started = time.monotonic()
         next(w for w in app.button if w.label=='나를 위한 음반 발견하기').click().run()
         result = app.session_state['recommendations'] if 'recommendations' in app.session_state else {}
-        return dict(case=case, profile=profile, personalized=personalized, model='live' if live else 'fixture', errors=[w.value for w in [*app.error,*app.exception,*app.warning]],
-                    info=[w.value for w in app.info], cards=[{k:a.get(k) for k in ('id','title','artists','matchedTrack','matchedArtists','url','artwork','country','reason')} for a in result.get('albums',[])])
+        return dict(case=case, elapsed=round(time.monotonic()-started, 2),
+                    trace=app.session_state['discovery_trace'] if 'discovery_trace' in app.session_state else [], profile=profile, personalized=personalized, model='live' if live else 'fixture', errors=[w.value for w in [*app.error,*app.exception,*app.warning]],
+                    info=[result['plan']['summary']] if result else [], cards=[{k:a.get(k) for k in ('id','title','artists','matchedTrack','matchedArtists','url','artwork','country','reason','basisIds','sourceNote','sources','releaseDate','catalogueOrigin','referenceOnly','recordingEvidence')} for a in result.get('albums',[])])
 
 
 def failures(result):
@@ -88,6 +103,16 @@ def failures(result):
         return problems
     if not cards or len({a['id'] for a in cards}) != len(cards):
         problems.append('Expected distinct verified releases')
+    if result['case'] in ('sound', 'sound-display-title', 'trio'):
+        live_ids = {a['id'] for a in cards if a.get('catalogueOrigin') == 'live'}
+        if len(live_ids) < 3:
+            problems.append(f'Only {len(live_ids)} distinct catalogue results from this request; target 3')
+        if result['elapsed'] > 30:
+            problems.append('Discovery took more than 30 seconds')
+    if result['case'] == 'karajan-nine':
+        if len(cards) < 2 or any(not a.get('matchedTrack') for a in cards):
+            problems.append('Need two or more track-verified candidates for session comparison')
+        # Release IDs and release dates alone cannot establish separate performances.
     if result['case'] in ('mahler', 'moon-ko', 'moon-en', 'jupiter'):
         if len(cards) != 3 or any(not a['matchedTrack'] or not a['artwork'] for a in cards):
             problems.append('Expected three illustrated releases with track evidence')
@@ -102,7 +127,8 @@ if __name__ == '__main__':
     if args.live_ai and not os.environ.get('OPENAI_API_KEY'):
         parser.error('Live AI requires an existing test environment credential.')
     problems = []
-    for name in args.cases or CASES:
+    names = args.cases or [name for name, case in CASES.items() if args.live_ai or case[2] is not None]
+    for name in names:
         profiles = [('대편성 총주·잔향·현악 선명도 선호', True), ('실내악적 규모·친밀하고 부드러운 음악 선호', True),
                     ('대편성 총주·잔향·현악 선명도 선호', False), ('실내악적 규모·친밀하고 부드러운 음악 선호', False)] if name == 'personal' else [(None,False)]
         for profile, enabled in profiles:
