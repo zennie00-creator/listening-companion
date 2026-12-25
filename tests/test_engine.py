@@ -29,7 +29,7 @@ def entry(row, artist='Conductor', composer='Beethoven', aliases=('Symphony No. 
     return dict(album=row, lead=lead, search=search(artist, 'x'))
 
 
-def run(searches, scope, direction='비교', found=None, notes=(), include_heard=True, remaining=15, metadata=None, local=None, lengths=None, **extra):
+def run(searches, scope, direction='비교', found=None, notes=(), include_heard=True, remaining=10.5, metadata=None, local=None, lengths=None, **extra):
     request = dict(direction=direction, genre='클래식', goals=[], include_heard=include_heard)
     with music.discovery_budget() as trace, patch.object(music, 'remaining_discovery_time', return_value=remaining), \
             patch.object(music, 'work_recordings', side_effect=lambda term, artist, *_: found.get(artist, [])), \
@@ -159,7 +159,7 @@ class SelectionTests(unittest.TestCase):
         result, _ = run([search('Nobody', 'Missing')], 'discovery', found={})
         self.assertIn('no catalogue match', result['diagnostics']['shortage'])
         with patch.object(music, 'discover_album', side_effect=music.MusicError('down')), \
-                patch.object(music, 'remaining_discovery_time', return_value=15):
+                patch.object(music, 'remaining_discovery_time', return_value=10.5):
             result = select_recordings(dict(scope='discovery', searches=[search('A', 'B')]),
                                        dict(direction='x', genre='', goals=[], include_heard=True), [], [], {}, False,
                                        [], 0, [], '', '', lambda n: {})

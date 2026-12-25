@@ -103,7 +103,7 @@ class RealPlanTests(unittest.TestCase):
         request = dict(direction='재즈', genre='재즈', goals=[], include_heard=True)
         from listening.discovery import select_recordings
         with music.discovery_budget(), patch.object(music, 'discover_album', side_effect=refuse_once), \
-                patch.object(music, 'remaining_discovery_time', return_value=15):
+                patch.object(music, 'remaining_discovery_time', return_value=10.5):
             result = select_recordings(dict(scope='discovery', summary='', searches=[search('X Trio', 'A'), search('Y', 'B'), search('Z', 'C')]),
                                        request, [], [], {}, False, [], 0, [], '', '', lambda note: {})
         self.assertEqual(['A', 'B', 'C', 'A'], asked)

@@ -448,8 +448,8 @@ def release_track(album, artist, titles=()):
     return {}
 
 
-def work_recordings(term, artist, aliases, composer=''):
-    albums = work_tracks(term, artist, aliases, composer)
+def work_recordings(term, artist, aliases, composer='', year=''):
+    albums = work_tracks(term, artist, aliases, composer, year)
     return patiently(collection_metadata, albums) if albums else []
 
 
@@ -525,7 +525,7 @@ def _track_album(row, composer, alias):
                           verifiedWork=': '.join(filter(None, (composer, alias))))
 
 
-def work_tracks(term, artist, aliases, composer=''):
+def work_tracks(term, artist, aliases, composer='', year=''):
     """Releases with a verified track, by id. 'artists' is still the track credit
     until collection_metadata supplies the release credit."""
     query = term if normalize(artist) in normalize(term) else f'{term} {artist}'
@@ -541,10 +541,13 @@ def work_tracks(term, artist, aliases, composer=''):
         short = f'{composer} {aliases[0]} {artist.split()[-1]}'
         if normalize(short) not in {normalize(q) for q in queries}:
             queries.append(short)
+    if year:
+        # One album can fill the whole answer with its movements. The year is printed on some releases, and more rows show more albums.
+        queries = [f'{composer} {nickname or aliases[0]} {artist} {year}', f'{composer} {nickname or aliases[0]} {artist}']
 
     for query in queries:
         albums = {}
-        for row in apple_search(query, 'song'):
+        for row in apple_search(query, 'song', *[200] * bool(year)):
             if not contains_name(row.get('artistName') or '', artist) or composer_credit(row['artistName'], artist, composer):
                 continue
             alias = names_track(row, composer, aliases)
@@ -737,7 +740,9 @@ PLAN_NOTES = {'gpt-6-luna':
     'Never state a recording year or period in reason or summary. '
     'Never put a year, a decade or the performer in term. '
     'For every classical work give composer and workAliases; for every other album give albumTitle. '
-    'Leave out any album that does not meet the request instead of explaining the mismatch.'}
+    'Every search is an album you recommend: when one does not meet the request, write a different album in its place, never the mismatch. '
+    'When the request names an instrument to be heard, propose only albums whose line-up you know to include it. '
+    'Give the credited leader of each album, and a piece in listen only if that album holds it.'}
 PHOTO_NOTES = {'gpt-6-luna':
     ' Also return albums: an array with the title and artist of every separate album cover visible, one string each. '
     'Several works on one cover are one album.'}
@@ -884,7 +889,8 @@ def ai_json(key, model, instructions, content, image=None):
         body['reasoning'] = {'effort': REASONING_EFFORT[model]}
     try:
         if _DISCOVERY.get() is not None and not image:
-            return _streamed_plan(body, headers, discovery_timeout(40, 20))
+            # A late plan leaves a few seconds to look its albums up.
+            return _streamed_plan(body, headers, min(discovery_timeout(40, 20), max(3, remaining_discovery_time() - 4)))
         response = requests.post('https://api.openai.com/v1/responses', headers=headers, json=body, timeout=discovery_timeout(40, 20))
         if not response.ok:
             raise MusicError(f'AI 서비스 응답 오류 ({response.status_code}). 입력과 기록은 유지됩니다.')

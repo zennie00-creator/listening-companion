@@ -34,7 +34,7 @@ class EvidenceTests(unittest.TestCase):
         live = dict(id='itunes-us-123', title='Live album', artists='Performer', provider='Apple Music')
         request = dict(direction='새로운 대편성 관현악', genre='클래식', goals=[], include_heard=True)
         for searches, expected in [(refs, 0), (refs + [lead('Performer')], 1)]:
-            with music.discovery_budget() as trace, patch.object(music, 'remaining_discovery_time', return_value=15), \
+            with music.discovery_budget() as trace, patch.object(music, 'remaining_discovery_time', return_value=10.5), \
                     patch.object(music, 'discover_album', return_value=[live]) as lookup:
                 result = select_recordings(dict(scope='discovery', searches=searches), request,
                         [], [], {}, False, [], 0, [], '', '', lambda note: {})

@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from listening import music
-from listening.discovery import album_counts
+from listening.discovery import album_counts, select_recordings
 from listening.explanation import GENERAL, explain, listening_spot
 from listening.requested import asks_period, year_fits
 from listening.verify import excluded_names
@@ -136,3 +136,29 @@ class ConditionTests(unittest.TestCase):
             result, _ = run([wrong], 'work_comparison', '라흐마니노프 1번 피아노 협주곡', {})
         self.assertEqual([None, None], [a['listen'] or None for a in result['albums']])
         self.assertEqual(2, len(result['albums']))
+
+    def test_a_wanted_year_is_asked_for_when_another_years_album_fills_the_answer(self):
+        def row(ident, title):
+            return dict(kind='song', trackName='Goldberg Variations, BWV 988: Aria', artistName='Glenn Gould', collectionName=title, collectionId=ident,
+                        collectionViewUrl=f'https://music.apple.com/us/album/{ident}', collectionArtistName='Glenn Gould')
+        early, late = row(1, 'Goldberg Variations (1955 Recording)'), row(2, 'Goldberg Variations (1981 Recording)')
+        lead = search('Glenn Gould', 'Bach Goldberg Variations', composer='Bach', workAliases=['Goldberg Variations', 'BWV 988'])
+        asked = []
+
+        def songs(query, entity, limit=0):
+            asked.append(query)
+            return [early, late] if '1981' in query else [early]
+        with music.discovery_budget(), patch.object(music, 'apple_search', side_effect=songs), \
+                patch.object(music, 'collection_metadata', side_effect=lambda rows: list(rows.values())):
+            result = select_recordings(dict(scope='exact_album', summary='', searches=[lead]),
+                                       dict(direction='글렌 굴드가 1981년에 녹음한 바흐 골드베르크 변주곡', genre='', goals=[], include_heard=True),
+                                       [], [], {}, False, [], 0, [], '', '', lambda note: {})
+        self.assertEqual(['itunes-us-2'], [a['id'] for a in result['albums']])
+        self.assertTrue(any('1981' in query for query in asked))
+
+    def test_a_mixed_album_is_no_place_for_one_movement(self):
+        rows = {'A': [album(1, 'Classical Favourites for Everyone', 'Various Artists', 'Piano Concerto No. 5: I')],
+                'B': [album(2, 'Respighi: Pines of Rome', 'Various Artists', 'Pini di Roma: I')]}
+        result, _ = run([search('A', 'x', composer='Beethoven', workAliases=['Piano Concerto No. 5']), search('B', 'y', composer='Respighi', workAliases=['Pini di Roma'])],
+                        'discovery', '협주곡과 관현악 추천', rows)
+        self.assertEqual(['itunes-us-2'], [a['id'] for a in result['albums'] if a['catalogueOrigin'] == 'live'])
