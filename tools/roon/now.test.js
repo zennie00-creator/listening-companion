@@ -153,3 +153,10 @@ test('each album is searched once and only when performers are missing', async (
   assert.equal(find({}, {artists: 'Singer', album: 'Album', track: 'Song'}), '');
   assert.equal(searches, 1);
 });
+
+test('several open pages share one request to Roon', async () => {
+  let requests = 0;
+  const core = {services: {RoonApiTransport: {get_zones: cb => { requests++; cb(false, {zones: []}); }}}};
+  await serve(core, undefined, async get => { await Promise.all([get('/now'), get('/now'), get('/now')]); });
+  assert.equal(requests, 1);
+});

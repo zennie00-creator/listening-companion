@@ -147,7 +147,12 @@ async function refresh() {
   } catch {
     status.textContent = '도구가 종료되었습니다. 터미널에서 다시 실행하세요.'; box.replaceChildren(); shown = '';
   }
-  setTimeout(refresh, 3000);
+  setTimeout(next, 3000);
+}
+// A page in the background asks nothing; it catches up when it is shown again.
+function next() {
+  if (!document.hidden) return refresh();
+  document.addEventListener('visibilitychange', next, {once: true});
 }
 refresh();`;
 
@@ -162,6 +167,12 @@ function hostNames(lan, interfaces = os.networkInterfaces(), name = os.hostname(
 }
 
 function createServer(currentCore, wanted, app = null, names = () => hostNames(false), performers = performerCache()) {
+  // Several open pages share one request to Roon.
+  let recent = null;
+  const zonesOf = core => {
+    if (!recent || recent.core !== core || Date.now() - recent.at > 2000) recent = {core, at: Date.now(), zones: getZones(core)};
+    return recent.zones;
+  };
   return http.createServer(async (req, res) => {
     const send = (code, type, body) => {
       res.writeHead(code, {'Content-Type': type + '; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
@@ -179,7 +190,7 @@ function createServer(currentCore, wanted, app = null, names = () => hostNames(f
     const core = currentCore();
     if (!core) return reply('Roon을 찾고 있습니다. 처음이라면 Roon 설정 → Extensions에서 승인하세요.');
     try {
-      const all = await getZones(core);
+      const all = await zonesOf(core);
       if (wanted && !all.some(z => [z.display_name, z.zone_id].includes(wanted))) return reply('지정한 구역을 찾지 못했습니다. 구역 이름을 확인하세요.');
       const zones = view(all, wanted).map(row => ({...row, composerOnly: composerOnly(row), performers: performers(core, row)}));
       reply(zones.length ? 'Roon에 연결되어 있습니다.' : '지금 재생 중인 곡이 없습니다.', zones);
