@@ -46,9 +46,9 @@ class UITests(unittest.TestCase):
         self.assertEqual((payload['direction'], payload['genre'], payload['goals']), (direction, '', []))
         self.assertTrue(payload['notes'])
         self.assertEqual(len(options), 3)
-        titles = [w.value for w in at.subheader]
+        self.assertEqual([w.value for w in at.subheader].count('Mozart: Symphony No. 41'), 3)
         for recording in options:
-            self.assertIn(recording['title'], titles)
+            self.assertTrue(any(w.value.startswith('음반 · ' + recording['title']) for w in at.caption))
             self.assertTrue(any(recording['matchedTrack'] in w.value for w in at.caption))
         self.assertTrue(any('BBC Music Magazine Awards' in w.value for w in at.markdown))
         self.assertEqual(len([w for w in at.button if w.label == '이 음반으로 감상 남기기']), 3)
