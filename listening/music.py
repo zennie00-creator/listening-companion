@@ -424,6 +424,25 @@ def work_tracks(term, artist, aliases, composer=''):
     return {}
 
 
+def catalogue_recordings(composer, title):
+    """Track-verified recordings of one named work, one for each set of performers."""
+    albums, credits = {}, set()
+    for row in apple_search(f'{composer} {title}', 'song'):
+        track, credit = row.get('trackName') or '', performer_key(row.get('artistName') or '')
+        if (row.get('kind') != 'song' or not contains_name(track, title) or not credit or credit in credits
+                or not contains_name(row.get('collectionName') or '', composer)
+                # An orchestral work by one player is an arrangement.
+                or not (re.search('Sonata|Quartet', title) or '|' in credit or ',' in row['artistName'])):
+            continue
+        album = apple_collection(row)
+        if album and album['id'] not in albums:
+            credits.add(credit)
+            albums[album['id']] = dict(album, matchedTrack=track, matchedArtists=row['artistName'],
+                                      trackReleaseYear=(row.get('releaseDate') or '')[:4],
+                                      verifiedComposer=composer_key(composer), verifiedWork=f'{composer}: {title}')
+    return collection_metadata(albums) if albums else []
+
+
 def brainz_albums(query):
     import requests
     state = _DISCOVERY.get()
@@ -473,6 +492,8 @@ PLAN_NOTES = {'gpt-6-luna':
     ' First check the work: if the request gives a composer and a number but not the kind of work, and more than one '
     'work has that number (a concerto and a symphony, for example), never choose one: return clarification. '
     'Do the same when the numbered work does not exist. '
+    'When the request names the kind of work and its number, propose recordings at once: never ask about performers or whether '
+    'to compare, and name a different performer in each search, not the composer. '
     'Otherwise, a request for a mood, an occasion, sound traits or something unfamiliar is enough to propose albums: do not ask a question. '
     'Never state a recording year or period in reason or summary. '
     'Never put a year, a decade or the performer in term. '
@@ -655,15 +676,16 @@ def _other_album(found, title):
     return bool(continues) and following not in _SAME_ALBUM
 
 
-def without_year(title, artist):
+def wider_title(title, artist):
     """'Symphony No. 9 Karajan 1962' as releases print it, or '' if nothing is left.
     This only widens the search. It cannot show that the release is that recording."""
     bare = re.sub(r'(?<!\d)(?:19|20)\d\d(?!\d)(?:s\b|년대?)?(?:\s+(?:recording|version)\b)?', ' ', title, flags=re.I)
-    if bare == title:
+    if bare == title and not re.search(r'\bno\.?\s*\d', title, re.I):
         return ''
     credit = set(catalogue_words(artist))
     words = [word for word in bare.split() if not set(catalogue_words(word)) <= credit]
-    return ' '.join(words) if len(words) > 1 else ''
+    wider = ' '.join(words)
+    return wider if len(words) > 1 and wider != title else ''
 
 
 def rejects_itself(reason):
@@ -695,9 +717,9 @@ def discover_album(title, artist, lookup):
         def named(name):
             return [row for row in rows if contains_name(row['title'], name) and contains_name(row['artists'], artist)
                     and not _other_album(row['title'], name)]
-        matches, wider = named(title), without_year(title, artist)
+        matches, wider = named(title), wider_title(title, artist)
         if wider and not matches:
-            matches = [dict(row, sessionClaimed=True) for row in named(wider)]
+            matches = [dict(row, sessionClaimed=True) if re.search(r'(?:19|20)\d\d', title) else row for row in named(wider)]
         discovery_event('release filter', provider=provider, rows=len(rows), matched=len(matches))
         if matches:
             # Prefer the requested principal credit to a guest on another artist's

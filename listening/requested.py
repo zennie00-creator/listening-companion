@@ -23,6 +23,27 @@ _SHARED = (
 )
 
 
+_ENGLISH = {_SYMPHONY: 'Symphony', _PIANO: 'Piano Concerto', _VIOLIN: 'Violin Concerto', _CELLO: 'Cello Concerto',
+            _SONATA: 'Piano Sonata', '현악 사중주': 'String Quartet'}
+_LATIN = ('Rachmaninoff', 'Tchaikovsky', 'Brahms', 'Beethoven', 'Prokofiev', 'Shostakovich', 'Saint-Saëns', 'Mendelssohn', 'Chopin',
+          'Bartók', 'Liszt', 'Mozart')
+
+
+def named_work(direction):
+    """(composer, title) in catalogue English when the request itself settles one of the works above, else None.
+    These works exist, so a question from the model about them is not needed."""
+    found = set()
+    for latin, (composer, numbers) in zip(_LATIN, _SHARED):
+        if not re.search(composer, direction, re.I):
+            continue
+        for number, forms in numbers.items():
+            for form in forms:
+                if form in _ENGLISH and re.search(rf'{form.replace(" ", chr(92) + "s*")}\s*(?:제\s*)?{number}\s*번|'
+                                                  rf'{_ENGLISH[form]}\s*(?:no\.?\s*|#\s*)?{number}(?!\d)', direction, re.I):
+                    found.add((latin, f'{_ENGLISH[form]} No. {number}'))
+    return found.pop() if len(found) == 1 else None
+
+
 def ambiguous_work(direction, genre=''):
     """A question when the request gives a composer and a number that fit several works, else ''."""
     if _FORM.search(f'{direction} {genre}'):

@@ -16,7 +16,7 @@ from listening.notion_store import NotionStore, NotionError
 from listening.experience import score_rows, IMPRESSIONS, DECISIONS, editorial_selection, reaction_active, album_identity
 from listening.music import (MusicError, apple_albums, brainz_albums, manual_album, plan_searches, photo_clues,
                             discovery_budget, discovery_event)
-from listening.requested import ambiguous_work
+from listening.requested import ambiguous_work, named_work
 
 st.set_page_config(page_title='Listening Companion', page_icon='🎧', layout='wide')
 st.markdown('''<style>
@@ -206,6 +206,12 @@ def _find_recommendations(store, notes, api_key, model, request, more):
     plan = plan_searches(api_key, model, request['direction'], request['genre'], request['goals'], history,
                          round_index=round_index, exclude=seen)
     discovery_event('model plan received', scope=plan.get('scope'), count=len(plan['searches']))
+    named = named_work(request['direction']) if plan.get('clarification') else None
+    if named:
+        # The request already names an existing work, so look it up instead of passing the question on.
+        discovery_event('needless question', work=' '.join(named))
+        plan = dict(summary='요청하신 작품의 녹음을 카탈로그에서 직접 찾았습니다. AI의 청취 제안은 없습니다.', scope='work_comparison',
+                    searches=[dict(term=' '.join(named), artist='', reason='', basisIds=[], named=named)])
     if plan.get('clarification'):
         st.session_state['recommendations'] = dict(plan=plan, albums=[], errors=[], request=request,
                                                     round=round_index, seen=seen)

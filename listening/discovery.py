@@ -106,6 +106,8 @@ def verify_lead(search, lead, broad, audio, guide):
     origin = 'live'
     if 'editorialReference' in search and not broad:
         found, origin = [search['editorialReference']], 'reference'
+    elif 'named' in search:
+        found = music.catalogue_recordings(*search['named'])
     elif 'recording' in search:
         found, origin = [search['recording']], 'reference'
     elif lead['aliases'] and broad:
@@ -341,7 +343,7 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
     resolve_twice(plan['searches'])
     wants_more = ((broad and len(accepted) < TARGET)
                   or (len(accepted) < 2 and not any(s.get('workAliases') for s in plan['searches'])))
-    if wants_more and not guide and music.remaining_discovery_time() >= 16:
+    if wants_more and not guide and not any('named' in s for s in plan['searches']) and music.remaining_discovery_time() >= 16:
         tried = ', '.join(s['artist'] + ' / ' + s['term'] for s in plan['searches'])
         direction = request['direction'] + '\n같은 조건에서 앞서 검색한 다음 음반 이외의 후보를 골라주세요: ' + tried
         if broad:
@@ -354,7 +356,7 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
             resolve_twice(alternatives['searches'])
         except MusicError as error:
             errors.append(str(error))
-    elif wants_more and not guide:
+    elif wants_more and not guide and not any('named' in s for s in plan['searches']):
         shortage.append('supplemental plan skipped')
         music.discovery_event('supplemental plan skipped', reason='less than 16 seconds remaining')
 
