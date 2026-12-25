@@ -1,7 +1,7 @@
 """What the user's own words settle, before and after the model answers. No network."""
 import unittest
 
-from listening.requested import ambiguous_work, claims_session, recorded_year, requested_years, supported_reason, undated_lead
+from listening.requested import ambiguous_work, claims_session, named_work, recorded_year, requested_years, supported_reason, undated_lead
 
 
 class AmbiguousWorkTests(unittest.TestCase):
@@ -21,6 +21,20 @@ class AmbiguousWorkTests(unittest.TestCase):
                      '늦은 밤에 피아노 트리오를 듣고 싶어.', '라흐마니노프 2번 들었어요. 비슷한 음악 추천해줘', '브람스 2장 추천해줘',
                      '라흐마니노프 2곡 골라줘', '라흐마니노프 2번째로 좋아해요', '베토벤 3개 추천', '대편성 관현악 음반을 추천해줘.', ''):
             self.assertEqual('', ambiguous_work(text), text)
+
+
+class NamedWorkTests(unittest.TestCase):
+    def test_the_answer_to_the_apps_own_question_settles_the_work(self):
+        for text, work in (('라흐마니노프 피아노 협주곡 2번 추천해줘.', ('Rachmaninoff', 'Piano Concerto No. 2')),
+                           ('라흐마니노프 교향곡 제2번', ('Rachmaninoff', 'Symphony No. 2')),
+                           ('Rachmaninoff Piano Concerto No. 2', ('Rachmaninoff', 'Piano Concerto No. 2')),
+                           ('모차르트 피아노협주곡 21번', ('Mozart', 'Piano Concerto No. 21'))):
+            self.assertEqual(work, named_work(text), text)
+
+    def test_other_requests_keep_the_models_question(self):
+        for text in ('모차르트 교향곡 99번의 특정 녹음.', '라흐마니노프 2번', '라흐마니노프 교향곡', '라흐마니노프 교향곡 12번',
+                     '라흐마니노프 교향곡 2번과 피아노 협주곡 2번', '뭘 들을지 모르겠어. 재즈로 골라줘.'):
+            self.assertIsNone(named_work(text), text)
 
 
 class RecordingYearTests(unittest.TestCase):

@@ -13,11 +13,11 @@ from listening.store import Store, Conflict, now
 from listening.notion_store import NotionStore, NotionError
 from listening.experience import score_rows, IMPRESSIONS, DECISIONS, editorial_selection, reaction_active, album_identity
 from listening.music import (MusicError, apple_albums, brainz_albums, manual_album,
-                              discover_album, edition_keys, plan_searches, photo_clues, normalize, work_recordings, recording_options,
+                              discover_album, edition_keys, plan_searches, photo_clues, normalize, work_recordings, recording_options, catalogue_recordings,
                               discovery_budget, discovery_event, remaining_discovery_time, broad_discovery, varied_searches,
                               performer_key, sound_requested, listening_cue, recording_evidence, broad_editorial_fallback,
                               rejects_itself, ALREADY_SEARCHED)
-from listening.requested import ambiguous_work, claims_session, recorded_year, requested_years, supported_reason, undated_lead
+from listening.requested import ambiguous_work, claims_session, named_work, recorded_year, requested_years, supported_reason, undated_lead
 
 st.set_page_config(page_title='Listening Companion', page_icon='🎧', layout='wide')
 st.markdown('''<style>
@@ -191,6 +191,12 @@ def _find_recommendations(store, notes, api_key, model, request, more):
     plan = plan_searches(api_key, model, request['direction'], request['genre'], request['goals'], history,
                          round_index=round_index, exclude=seen)
     discovery_event('model plan received', scope=plan.get('scope'), count=len(plan['searches']))
+    named = named_work(request['direction']) if plan.get('clarification') else None
+    if named:
+        # The request already names an existing work, so look it up instead of passing the question on.
+        discovery_event('needless question', work=' '.join(named))
+        plan = dict(summary='요청하신 작품의 녹음을 카탈로그에서 직접 찾았습니다. AI의 청취 제안은 없습니다.', scope='work_comparison',
+                    searches=[dict(term=' '.join(named), artist='', reason='', basisIds=[], named=named)] * 3)
     if plan.get('clarification'):
         st.session_state['recommendations'] = dict(plan=plan, albums=[], errors=[], request=request,
                                                     round=round_index, seen=seen)
@@ -210,7 +216,7 @@ def _find_recommendations(store, notes, api_key, model, request, more):
              if not edition_keys(a) & excluded_keys}
     broad = not guide and broad_discovery(request['direction'], plan)
     audio = sound_requested(request['direction'], request['goals'])
-    artist_keys, credit_keys = set(), set()
+    artist_keys, credit_keys, named_rows = set(), set(), None
     wanted_years = requested_years(request['direction'])
     dated_request = bool(wanted_years) or claims_session(request['direction'])
 
@@ -218,6 +224,7 @@ def _find_recommendations(store, notes, api_key, model, request, more):
         return apple_albums(query) if provider == 'Apple Music' else brainz_albums(query)
 
     def resolve(searches):
+        nonlocal named_rows
         for search in varied_searches(searches, broad):
             if len(albums) >= 3:
                 break
@@ -240,6 +247,9 @@ def _find_recommendations(store, notes, api_key, model, request, more):
                     continue
                 elif 'editorialReference' in search:
                     candidates = [search['editorialReference']]
+                elif 'named' in search:
+                    named_rows = named_rows if named_rows is not None else catalogue_recordings(*search['named'])
+                    candidates = named_rows
                 elif 'recording' in search:
                     candidates = [search['recording']]
                 elif search.get('workAliases'):
@@ -287,7 +297,7 @@ def _find_recommendations(store, notes, api_key, model, request, more):
 
     resolve(plan['searches'])
     wants_more = (broad and len(albums) < 3) or (len(albums) < 2 and not any(s.get('workAliases') for s in plan['searches']))
-    if wants_more and not guide and remaining_discovery_time() >= 16:
+    if wants_more and not named and not guide and remaining_discovery_time() >= 16:
         tried = ', '.join(s['artist'] + ' / ' + s['term'] for s in plan['searches'])
         direction = request['direction'] + '\n같은 조건에서 앞서 검색한 다음 음반 이외의 후보를 골라주세요: ' + tried
         if broad:

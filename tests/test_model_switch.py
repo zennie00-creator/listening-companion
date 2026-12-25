@@ -57,7 +57,7 @@ class LeadTests(unittest.TestCase):
         row = dict(id='2', title='1984 (Remastered)', artists='Van Halen')
         self.assertEqual([row['title']], self.found('1984', 'Van Halen', row))
         self.assertEqual([], self.found('1984', 'Van Halen', dict(row, title='Diver Down')))
-        self.assertEqual('', music.without_year('Blue Train', 'John Coltrane'))
+        self.assertEqual('', music.wider_title('Blue Train', 'John Coltrane'))
 
     def test_a_lead_that_rejects_itself_is_recognised(self):
         for reason in ('피아노 트리오 편성은 아니므로 이 요청의 조건에는 맞지 않습니다.', '요청하신 편성에 맞지 않습니다.',
@@ -124,6 +124,28 @@ class ScreenTests(unittest.TestCase):
             plan = dict(summary='', scope='work_comparison', searches=[dict(term=title, artist=self.rows[title], reason='', basisIds=[])])
             self.assertEqual([title], self.discover(NEW, request, plan, dict(searches=[], clarification='x'))[0])
             self.assertFalse(any('미확인 후보' in text for text in self.captions))
+
+    def test_a_needless_question_about_a_named_work_becomes_a_lookup(self):
+        def song(i, track, artist, composer='Sergei Rachmaninoff'):
+            return dict(kind='song', trackName=track, artistName=artist, composerName=composer, collectionId=i, collectionName=f"{composer.split()[-1]}: Album {i}")
+        rows = [song(1, 'Piano Concerto No. 2 in C Minor, Op. 18: I. Moderato', 'Anna Fedorova & Sinfonieorchester St. Gallen'),
+                song(2, 'Piano Concerto No. 2 in C Minor, Op. 18: II. Adagio', 'Anna Fedorova & Sinfonieorchester St. Gallen'),
+                song(3, 'Piano Concerto No. 2 in C Minor, Op. 18: I. Moderato', 'Sviatoslav Richter & Warsaw Philharmonic'),
+                song(6, 'Piano Concerto No. 2 [Solo Piano Arrangement]', 'Lotusflower'),
+                song(4, 'Symphony No. 2 in E Minor, Op. 27: III. Adagio', 'André Previn'),
+                song(5, 'Piano Concerto No. 2 in B-Flat Major, Op. 83: I. Allegro', 'Emil Gilels', 'Johannes Brahms')]
+        ask = dict(clarification='특정 피아니스트의 연주를 원하시나요?', searches=[])
+        with patch('listening.music.apple_search', return_value=rows), \
+                patch('listening.music.collection_metadata', side_effect=lambda albums: list(albums.values())):
+            cards, asked = self.discover(NEW, '라흐마니노프 피아노 협주곡 2번 추천해줘.', ask)
+            self.assertEqual((['Rachmaninoff: Album 1', 'Rachmaninoff: Album 3'], 1), (cards, len(asked)))
+            self.assertEqual([], self.discover(NEW, '모차르트 교향곡 99번의 특정 녹음.', ask)[0])
+            self.assertTrue(self.result['plan']['clarification'])
+
+    def test_the_performer_in_the_term_does_not_hide_a_numbered_work(self):
+        found = music.discover_album('Beethoven Symphony No. 9 Karajan', 'Herbert von Karajan', lambda q, p: [NINTH])
+        self.assertEqual([NINTH], found)
+        self.assertEqual([], music.discover_album('Ballads Coltrane', 'John Coltrane', lambda q, p: [dict(id='1', title='Ballads', artists='John Coltrane')]))
 
     def test_an_unknown_session_is_not_shown_as_the_requested_recording(self):
         title = 'Beethoven: Symphony No. 9'
