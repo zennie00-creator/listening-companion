@@ -6,7 +6,7 @@
 
 | 구분 | 브랜치 / 커밋 | 상태 |
 |---|---|---|
-| 운영 | main / 0c8bdbd (PR #24) | 2026-12-25 Jay 승인으로 병합. 앱에 반영됐는지는 확인 전. 모델 설정은 gpt-4.1-mini 그대로. 되돌리려면 이 병합 커밋을 revert(이전 배포본 0c63ea9) |
+| 운영 | main / 0c8bdbd (PR #24) | 2026-12-25 Jay 승인으로 병합. 운영 앱 반영 확인(Jay가 새 확인 질문을 봄). 트리오 추천, 스크린샷, 기록 수 확인은 대기. 모델 설정은 gpt-4.1-mini 그대로. 되돌리려면 이 병합 커밋을 revert(이전 배포본 0c63ea9) |
 | PR #18 | poc/roon-readonly / c3afcd7 | draft. Roon 읽기 전용 검증 도구 |
 | PR #19 | fix/verified-discovery / be53650 | draft. Codex 작업을 그대로 보존 |
 | PR #20 (PR #19 위) | claude/project-thread-cnthf8 / 최신 커밋 | draft. 병합 대상은 PR #19 브랜치 |
