@@ -118,3 +118,21 @@ python3 -m scripts.qa_roon tests/fixtures/discovery-2026-12-25.jsonl ~/roon-prob
 `--counts`는 개수만 출력하므로 공유할 수 있다. 빼면 제목과 식별자가 로컬 터미널에 나온다. 여러 검색어와 경로에서 반복된 앨범은 하나로 센다. 고정 파일은 2026-12-25 미국 Apple 카탈로그의 공개 메타데이터이며 개인 기록이 없다.
 
 앨범 제목과 표시 크레디트가 양쪽에서 유일하게 대응할 때만 표시 일치로 센다. `fewer_names_matches`는 제목이 같고 한쪽이 이름을 덜 적었으며, 공통 이름에 사람이 있고 후보가 하나뿐인 약한 대응이다. 둘을 합산하지 않는다. 이 규칙은 카드 6장을 보고 정했으므로 일반적인 일치율로 쓰지 않는다. 해당 판본·소장·취향·음질의 증거로 쓰지 않는다. 이 비교는 순위를 바꾸지 않으므로 추천 품질 개선의 증거도 아니다. 실제 필드와 일치율을 확인한 뒤 추천 순위 반영을 검토한다. 파일은 종료 후 삭제할 수 있다.
+
+### Apple Music API 비교 (미연결)
+
+`listening/apple_music.py`는 추천 경로에 연결되어 있지 않다. 토큰이 있어도 앱의 추천은 iTunes와 MusicBrainz만 쓴다. `tests/test_apple_music.py`의 응답은 Apple 문서의 형식을 따른 합성 자료이며 실제 API 응답이 아니다.
+
+개인 키(.p8)는 본인 컴퓨터에만 두고 토큰만 만든다. 토큰은 최대 6개월 뒤 만료된다.
+
+```sh
+pip install "PyJWT[crypto]"
+export APPLE_MUSIC_DEVELOPER_TOKEN="$(python3 -m scripts.apple_music_token ~/keys/AuthKey_KEYID.p8 --key-id KEYID --team-id TEAMID)"
+python3 -m scripts.qa_apple_music
+```
+
+같은 고정 검색 8건을 iTunes와 비교해 음반 수, 작품명·악장명·ISRC·레이블이 채워진 수, 한국 스토어 대응 곡이 있는 수를 출력한다. AI를 호출하지 않는다. 추천 품질은 채점하지 않는다.
+
+- ISRC가 같으면 같은 녹음이다. 다르다고 별개 녹음은 아니다. 녹음 시기의 근거로도 쓰지 않는다.
+- 한국 스토어에 대응 곡이 있어도 재생 가능하다는 뜻은 아니다.
+- Apple 개발자 약관 3.3.6(D)는 앨범 아트와 음악 관련 텍스트를 재생이나 플레이리스트 관리와 분리해 쓰지 못하게 한다. Jay가 이 조건을 판단하기 전에는 추천 경로에 연결하지 않는다.

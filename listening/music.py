@@ -372,14 +372,18 @@ def release_track(album, artist, titles=()):
     return {}
 
 
-def work_recordings(term, artist, aliases, composer=''):
-    albums = work_tracks(term, artist, aliases, composer)
-    return collection_metadata(albums) if albums else []
+def work_recordings(term, artist, aliases, composer='', search=None, metadata=None):
+    albums = work_tracks(term, artist, aliases, composer, search)
+    return (metadata or collection_metadata)(albums) if albums else []
 
 
-def work_tracks(term, artist, aliases, composer=''):
+def work_tracks(term, artist, aliases, composer='', search=None):
     """Releases with a verified track, by id. 'artists' is still the track credit
-    until collection_metadata supplies the release credit."""
+    until collection_metadata supplies the release credit.
+
+    search replaces apple_search. It returns the same field names, and a row may add
+    an 'evidence' dict that is copied to its album."""
+    search = search or apple_search
     query = term if normalize(artist) in normalize(term) else f'{term} {artist}'
     queries = [query]
     nickname = next((name for name in aliases if not any(c.isdigit() for c in name)), '')
@@ -398,7 +402,7 @@ def work_tracks(term, artist, aliases, composer=''):
     numbered = [name for name in aliases if any(c.isdigit() for c in name)]
     for query in queries:
         albums = {}
-        for row in apple_search(query, 'song'):
+        for row in search(query, 'song'):
             title = row.get('trackName') or ''
             if row.get('kind') != 'song' or not contains_name(row.get('artistName') or '', artist):
                 continue
@@ -411,7 +415,8 @@ def work_tracks(term, artist, aliases, composer=''):
                                         for field in ('collectionName', 'trackName', 'composerName', 'artistName')):
                     continue
                 alias = next(name for name in numbered or aliases if contains_name(title, name))
-                albums.setdefault(album['id'], dict(album, matchedTrack=title, matchedArtists=row['artistName'],
+                albums.setdefault(album['id'], dict(album, **row.get('evidence', {}),
+                                                    matchedTrack=title, matchedArtists=row['artistName'],
                                                     trackReleaseYear=(row.get('releaseDate') or '')[:4],
                                                     verifiedComposer=composer_key(composer),
                                                     verifiedWork=': '.join(filter(None, (composer, alias)))))

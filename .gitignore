@@ -11,3 +11,4 @@ data/*
 backups/
 work/
 outputs/
+*.p8
