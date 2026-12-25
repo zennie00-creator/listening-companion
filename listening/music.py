@@ -369,8 +369,11 @@ REASONING_EFFORT = {'gpt-6-luna': 'none'}
 # Added to the instructions of a model that read the shared ones differently in the
 # 2026-12-25 comparison. The other models' requests stay as they were.
 PLAN_NOTES = {'gpt-6-luna':
-    ' A request for a mood, an occasion, sound traits or something unfamiliar is enough to propose albums: do not ask a question. '
-    'Ask only when a numbered work is ambiguous or does not exist. '
+    ' First check the work: if the request gives a composer and a number but not the kind of work, and more than one '
+    'work has that number (a concerto and a symphony, for example), never choose one: return clarification. '
+    'Do the same when the numbered work does not exist. '
+    'Otherwise, a request for a mood, an occasion, sound traits or something unfamiliar is enough to propose albums: do not ask a question. '
+    'Never state a recording year or period in reason or summary. '
     'Never put a year, a decade or the performer in term. '
     'For every classical work give composer and workAliases; for every other album give albumTitle. '
     'Leave out any album that does not meet the request instead of explaining the mismatch.'}
@@ -446,11 +449,9 @@ def ai_json(key, model, instructions, content, image=None):
         raise MusicError('AI 응답을 확인하지 못했습니다. 직접 검색하거나 주소를 연결해 주세요.') from None
 
 
-_YEAR = re.compile(r'(?<!\d)(?:19|20)\d\d(?!\d)')
-
-
 def without_year(title, artist):
-    """'Symphony No. 9 Karajan 1962' as releases print it, or '' if nothing is left."""
+    """'Symphony No. 9 Karajan 1962' as releases print it, or '' if nothing is left.
+    This only widens the search. It cannot show that the release is that recording."""
     bare = re.sub(r'(?<!\d)(?:19|20)\d\d(?!\d)(?:s\b|년대?)?(?:\s+(?:recording|version)\b)?', ' ', title, flags=re.I)
     if bare == title:
         return ''
@@ -463,12 +464,6 @@ def rejects_itself(reason):
     """The model proposed an album and wrote that it does not meet the request."""
     return bool(re.search(r'(?:조건|요청|편성)\S*\s*(?:\S+\s){0,3}?(?:맞지 않|부합하지 않|벗어나|아니(?:므로|라서|지만|어서))'
                           r'|맞지 않아 제외|제외(?:했|합니다|하였)', reason or ''))
-
-
-def supported_reason(reason, album):
-    """Drop an explanation that dates the recording when the release does not show that year."""
-    shown = ' '.join(filter(None, (album.get('title'), album.get('matchedTrack'), album.get('releaseDate'))))
-    return reason if set(_YEAR.findall(reason or '')) <= set(_YEAR.findall(shown)) else ''
 
 
 def discover_album(title, artist, lookup):
@@ -491,10 +486,11 @@ def discover_album(title, artist, lookup):
         except MusicError as exc:
             error = exc
             continue
-        matches = []
-        for name in filter(None, (title, without_year(title, artist))):
-            matches = matches or [row for row in rows if contains_name(row['title'], name)
-                                  and contains_name(row['artists'], artist)]
+        def named(name):
+            return [row for row in rows if contains_name(row['title'], name) and contains_name(row['artists'], artist)]
+        matches, wider = named(title), without_year(title, artist)
+        if wider and not matches:
+            matches = [dict(row, sessionClaimed=True) for row in named(wider)]
         discovery_event('release filter', provider=provider, rows=len(rows), matched=len(matches))
         if matches:
             # Prefer the requested principal credit to a guest on another artist's

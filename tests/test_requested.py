@@ -1,0 +1,61 @@
+"""What the user's own words settle, before and after the model answers. No network."""
+import unittest
+
+from listening.requested import ambiguous_work, claims_session, recorded_year, requested_years, supported_reason, undated_lead
+
+
+class AmbiguousWorkTests(unittest.TestCase):
+    def test_a_shared_number_is_asked_about(self):
+        for text in ('라흐마니노프 2번 추천해줘.', '라흐마니노프의 제2번', '라흐마니노프 2번 듣고 싶어', 'Rachmaninoff No. 2',
+                     '차이코프스키 1번', '브람스 1번 명반', '쇼스타코비치 1번', '모차르트 21번'):
+            self.assertIn('어느 작품', ambiguous_work(text), text)
+
+    def test_a_named_or_unique_work_is_not(self):
+        for text in ('라흐마니노프 교향곡 2번', '라흐마니노프 피아노 협주곡 2번', 'Rachmaninoff Piano Concerto No. 2', 'Rachmaninoff Symphony No. 2',
+                     '말러 2번', '브루크너 7번', '베토벤 9번', '모차르트 40번', '카라얀 베토벤 교향곡 9번'):
+            self.assertEqual('', ambiguous_work(text), text)
+        self.assertEqual('', ambiguous_work('라흐마니노프 2번', '피아노 협주곡'))
+
+    def test_open_requests_are_never_asked_about(self):
+        for text in ('오늘은 몰랐던 관현악 명반을 발견하고 싶어.', '뭘 들을지 모르겠어. 재즈로 골라줘.', '라흐마니노프 추천해줘',
+                     '늦은 밤에 피아노 트리오를 듣고 싶어.', '라흐마니노프 2번 들었어요. 비슷한 음악 추천해줘', '브람스 2장 추천해줘',
+                     '라흐마니노프 2곡 골라줘', '라흐마니노프 2번째로 좋아해요', '베토벤 3개 추천', '대편성 관현악 음반을 추천해줘.', ''):
+            self.assertEqual('', ambiguous_work(text), text)
+
+
+class RecordingYearTests(unittest.TestCase):
+    def test_a_release_or_remaster_year_is_not_a_recording_year(self):
+        for title in ('Beethoven: Symphony No. 9', 'Beethoven: Symphony No. 9 (1984 Remaster)', 'Symphony No. 9 (2007 Edition)', '1984'):
+            self.assertEqual('', recorded_year(dict(title=title, releaseDate='1962')), title)
+        self.assertEqual('1955', recorded_year(dict(title='Daphnis et Chloé (1955 Recording)')))
+
+    def test_a_dated_explanation_needs_the_recording_year(self):
+        release = dict(title='Beethoven: Symphony No. 9', releaseDate='1984')
+        for reason in ('카라얀의 1984년 녹음입니다.', '1984년에 발매되었습니다.', '1970~80년대 후기 녹음입니다.', '70년대 녹음의 합창을 들어보세요.',
+                       '초기 녹음과 비교해 보세요.'):
+            self.assertEqual('', supported_reason(reason, release), reason)
+        dated = dict(title='Daphnis et Chloé (1955 Recording)')
+        self.assertEqual('1955년 녹음입니다.', supported_reason('1955년 녹음입니다.', dated))
+        self.assertEqual('', supported_reason('1961년 녹음입니다.', dated))
+        for reason in ('피날레의 합창을 들어보세요.', '', None):
+            self.assertEqual(reason, supported_reason(reason, release))
+
+    def test_years_the_user_asks_for(self):
+        self.assertEqual({'1962'}, requested_years('카라얀 1962년 베토벤 9번 녹음'))
+        self.assertEqual({str(y) for y in range(1960, 1970)}, requested_years('카라얀의 1960년대 녹음'))
+        for text in ('1962년 이후 녹음', '2020년 발매된 음반', '2020년에 발매된 말러 녹음', '카라얀 베토벤 9번', ''):
+            self.assertEqual(set(), requested_years(text), text)
+
+    def test_requests_about_sessions_are_recognised(self):
+        for text in ('카라얀이 서로 다른 시기에 녹음한 베토벤 교향곡 9번', '원 녹음 시기를 알려주세요', '1962년 카라얀 녹음', '60년대 녹음'):
+            self.assertTrue(claims_session(text), text)
+        for text in ('늦은 밤에 피아노 트리오', '이 시기에 어울리는 음악', '녹음이 좋은 음반', '연주자 사이의 상호작용'):
+            self.assertFalse(claims_session(text), text)
+
+    def test_a_year_in_the_albums_own_title_is_not_a_claim(self):
+        self.assertFalse(undated_lead(dict(term='1984', reason=''), '1984 (Remastered)'))
+        self.assertTrue(undated_lead(dict(term='Symphony No. 9 1962', reason=''), 'Symphony No. 9'))
+
+
+if __name__ == '__main__':
+    unittest.main()
