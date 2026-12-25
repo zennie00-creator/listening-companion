@@ -44,7 +44,9 @@ def same_performers(album, other):
     sides = []
     for item in (album, other):
         parts = [p for p in re.split(r'\s*(?:&|;|/|,|\band\b)\s*', item.get('matchedArtists') or performer_credit(item), flags=re.I) if p]
-        sides.append(({normalize(p) for p in parts if not _ENSEMBLE.search(p)}, {normalize(p) for p in parts if _ENSEMBLE.search(p)}))
+        # 'Warsaw Philharmonic' and 'Warsaw National Philharmonic Orchestra' are one orchestra.
+        sides.append(({normalize(p) for p in parts if not _ENSEMBLE.search(p)},
+                      {' '.join(w for w in catalogue_words(p) if w not in ('the', 'of', 'national', 'orchestra')) for p in parts if _ENSEMBLE.search(p)}))
     (people, bands), (others, other_bands) = sides
     return bool(people and others) and (people <= others or others <= people) and not (bands and other_bands and not bands & other_bands)
 

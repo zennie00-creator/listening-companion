@@ -96,5 +96,16 @@ class RealPlanTests(unittest.TestCase):
         self.assertEqual([], result['errors'])
 
 
+class NamedPerformerTests(unittest.TestCase):
+    def test_a_cue_may_name_only_performers_on_the_album(self):
+        from listening.explanation import explain
+        album = dict(id='itunes-us-1', title='Rachmaninov: Piano Concertos No. 1-4', provider='Apple Music',
+                     artists='Vladimir Ashkenazy, André Previn & London Symphony Orchestra')
+        for reason, kept in (('아쉬케나지의 음색을 들어 보세요. 피에르 불레즈, 래틀, 바렌보임과는 다른 느낌을 줍니다.', '아쉬케나지의 음색을 들어 보세요.'),
+                             ('빈 필과 다른 현의 색을 들어 보세요.', '빈 필과 다른 현의 색을 들어 보세요.'),
+                             ('2악장의 선율을 들어 보세요.', '2악장의 선율을 들어 보세요.')):
+            self.assertEqual(kept, explain(album, reason, False, False)['reason'])
+
+
 if __name__ == '__main__':
     unittest.main()

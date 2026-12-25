@@ -4,7 +4,7 @@ The plan's reason was written before any catalogue lookup, so it is checked agai
 the verified track here and never promoted to a fact."""
 import re
 from . import music
-from .query import composers_in
+from .query import composers_in, performers_in
 
 _VERDICT = re.compile(r'최고|탁월|우수|뛰어난|극찬|훌륭|명확하게\s*들리|잘\s*들리|\b(?:best|excellent|superb|outstanding)\b', re.I)
 _SOUND = re.compile(r'음질|녹음|음향|사운드|마스터|잔향|해상도|\b(?:recording|sound|mastering)\b', re.I)
@@ -29,6 +29,16 @@ def _same_composer(reason, album):
     return ' '.join(kept)
 
 
+def _same_performers(reason, album):
+    """Drop sentences that name a performer who is not on this album, such as one from the user's own notes."""
+    credit = set(music.catalogue_words(' '.join(str(album.get(field) or '') for field in ('title', 'artists', 'matchedArtists'))))
+    sentences = re.split(r'(?<=[.!?。])\s+', reason)
+    kept = [s for s in sentences if performers_in(s) <= credit]
+    if len(kept) < len(sentences):
+        music.discovery_event('listening cue names another performer', id=album['id'])
+    return ' '.join(kept)
+
+
 def _other_work(reason, track):
     named = set(re.findall(r'(?:교향곡|협주곡|소나타|사중주)\s*(?:제\s*)?(\d+)\s*번', reason))
     actual = set(re.findall(r'\b(?:symphony|concerto|sonata|quartet)\s+no[.]?\s*(\d+)', track, re.I))
@@ -48,7 +58,7 @@ def explain(album, reason, audio, orchestral):
     """Return the card fields for one selected album without changing its identity."""
     track = album.get('matchedTrack') or ''
     text = music.listening_cue(reason) if audio else _supported(reason)
-    text = _same_composer(text, album) if text else text
+    text = _same_performers(_same_composer(text, album), album) if text else text
     if text and _other_work(text, track or album['title']):
         music.discovery_event('listening cue names another work', id=album['id'])
         text = ''

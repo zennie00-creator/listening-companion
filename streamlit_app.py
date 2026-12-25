@@ -16,8 +16,8 @@ from listening.store import Store, Conflict, now
 from listening.notion_store import NotionStore, NotionError
 from listening.experience import score_rows, IMPRESSIONS, DECISIONS, editorial_selection, reaction_active, album_identity
 from listening.music import (MusicError, apple_albums, brainz_albums, manual_album, plan_searches, photo_clues,
-                            discovery_budget, discovery_event)
-from listening.requested import ambiguous_work, named_work, recorded_span, work_choices
+                            contains_name, discovery_budget, discovery_event)
+from listening.requested import ambiguous_work, named_work, recorded_span, shares_disc, work_choices
 
 st.set_page_config(page_title='Listening Companion', page_icon='🎧', layout='wide')
 st.markdown('''<style>
@@ -76,9 +76,15 @@ def photo_bytes(uploaded):
     return data, mime
 
 
-def show_album(album):
-    st.subheader(album.get('title') or album.get('album') or '음반 정보')
-    st.write(album.get('artists') or '')
+def show_album(album, asked=None):
+    if asked:
+        st.caption('요청하신 곡')
+        st.subheader(': '.join(asked))
+        st.write(album.get('matchedArtists') or album.get('artists') or '')
+        st.caption('음반 · ' + album['title'] + (' — 요청하신 곡 외에 다른 곡도 함께 실린 음반입니다.' if shares_disc(album['title'], asked) else ''))
+    else:
+        st.subheader(album.get('title') or album.get('album') or '음반 정보')
+        st.write(album.get('artists') or '')
     if album.get('releaseDate'):
         st.caption('발매 정보 · ' + album['releaseDate'])
     if album.get('userProvided'):
@@ -112,7 +118,8 @@ def roon_copy(album):
         st.caption('Roon 검색어 · ' + text)
 
 
-def render_candidate(album, key, choose=True):
+def render_candidate(album, key, choose=True, asked=None):
+    asked = asked if asked and album.get('matchedTrack') and contains_name(album['matchedTrack'], asked[1]) else None
     with st.container(border=True):
         a, b = st.columns([1, 3])
         if album.get('artwork'):
@@ -120,7 +127,7 @@ def render_candidate(album, key, choose=True):
         else:
             a.caption('공식 재킷 미확인')
         with b:
-            show_album(album)
+            show_album(album, asked)
             roon_copy(album)
             if album.get('referenceOnly'):
                 st.caption('참고 음반 · 카탈로그 페이지 확인일 ' + album.get('catalogueCheckedAt', '미상') + ' · 현재 제공·재생 여부 미확인')
@@ -131,7 +138,7 @@ def render_candidate(album, key, choose=True):
                 st.caption('위 연주자는 확인한 수록곡의 크레디트입니다. 음반 전체의 크레디트는 확인하지 못했습니다.')
             if album.get('matchedTrack'):
                 st.caption('수록곡 · ' + album['matchedTrack'])
-                if album.get('matchedArtists'):
+                if album.get('matchedArtists') and not asked:
                     st.caption('이 수록곡의 연주 · ' + album['matchedArtists'])
             if album.get('recordedYear'):
                 basis = '카탈로그 표기' if album.get('recordedBasis') == 'catalogue text' else '날짜가 있는 참고 자료'
@@ -324,7 +331,7 @@ def discover(store, notes, api_key, model):
                 st.markdown('#### ' + groups.get(heading, '그 밖의 후보'))
                 if heading == 'other':
                     st.caption('AI가 고른 음반이 아니라 카탈로그에서 직접 찾았습니다. 수록곡은 확인했지만, 요청의 다른 조건과 맞는지는 확인하지 않았습니다.')
-            render_candidate(album, 'recommend_' + album['id'])
+            render_candidate(album, 'recommend_' + album['id'], asked=named_work(result.get('direction') or result['request']['direction']))
             if album.get('basisIds'):
                 with st.expander('추천에 참고한 내 원문'):
                     for note in notes:

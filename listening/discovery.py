@@ -13,7 +13,7 @@ from .explanation import explain
 from .identity import catalogue_words, composer_key, edition_keys, performer_key, performer_parts, reference_work_keys, shared_edition, soloists, work_keys
 from .links import MusicError
 from .query import catalogue_english, composers_in
-from .requested import claims_session, named_work, recorded_span, requested_years, supported_reason, undated_lead, without_count
+from .requested import claims_session, named_work, only_names_work, recorded_span, requested_years, supported_reason, undated_lead, without_count
 from .store import now
 
 _EDITION = re.compile(r'(?:\s+[(\[]?(?:(?:19|20)\d\d|remaster(?:ed)?)[)\]]?)+\s*$', re.I)
@@ -245,6 +245,7 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
                       api_key, model, note_to_album, local=None):
     errors, pool, rejected = [], [], []
     prior_keys = set(previous.get('seenEditions', [])) if more else set()
+    shown_before = previous.get('shown', []) if more else []
     excluded_ids, excluded_keys = exclusions(request, notes, reactions, seen, prior_keys, note_to_album)
     guide = {a['id']: a for a in music.recording_options(request['direction'], excluded_ids)
              if not shared_edition(edition_keys(a), excluded_keys)}
@@ -256,7 +257,9 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
     performers = [music.normalize(s['artist']) for s in plan['searches'] if s['artist']]
     # The request names a work but no particular recording of it: any performance may be shown.
     open_work = bool(work and not broad and not requested_years(request['direction']) and not claims_session(request['direction'])
-                     and plan.get('scope') not in ('exact_album', 'artist_focus') and not (len(performers) > 1 and len(set(performers)) == 1))
+                     # The planner sometimes labels a request that names only the work as an album or performer search.
+                     and (only_names_work(request['direction']) or plan.get('scope') not in ('exact_album', 'artist_focus')
+                          and not (len(performers) > 1 and len(set(performers)) == 1)))
     limit = music.WIDE if broad or open_work else TARGET
     accepted, shortage = [], ['plan time'] if plan.get('partial') else []
     ensemble = ensemble_requested(request['direction'])
@@ -327,6 +330,12 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
             for album in other:
                 music.discovery_event('other recording year', id=album_identity(album['id']), year=album['recordedYear'])
             found = [album for album in found if album not in other]
+            if open_work and shown_before:
+                # Another release of a performance already on screen is not another candidate.
+                repeats = [album for album in found if any(music.same_performers(album, a) for a in shown_before)]
+                for album in repeats:
+                    music.discovery_event('performance already shown', id=album_identity(album['id']))
+                found = [album for album in found if album not in repeats]
             if wanted_years:
                 # A title such as 'Recordings from 1961-62' is the closest evidence a release may offer.
                 spans = {album['id']: recorded_span(album) for album in found}
@@ -473,4 +482,5 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
     return {'plan': plan, 'albums': albums, 'errors': list(dict.fromkeys(errors)),
             'local': local_group(albums, local), 'personalized': bool(history), 'request': request, 'round': round_index, 'diagnostics': diagnostics,
             'seenEditions': sorted(prior_keys.union(*(edition_keys(a) for a in albums))),
+            'shown': shown_before + [{k: a.get(k) for k in ('artists', 'matchedArtists', 'provider')} for a in albums],
             'seen': (seen + [album_identity(a['id']) for a in albums])[-200:]}

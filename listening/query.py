@@ -26,6 +26,8 @@ PERFORMERS = {
     '임윤찬': 'Yunchan Lim', '비킹구르 올라프손': 'Víkingur Ólafsson', '머레이 페라이어': 'Murray Perahia',
     '베아트리체 라나': 'Beatrice Rana', '랑랑': 'Lang Lang', '세묜 비치코프': 'Semyon Bychkov',
     '야닉 네제-세겡': 'Yannick Nézet-Séguin',
+    '불레즈': 'Boulez', '바렌보임': 'Barenboim', '다니엘 바렌보임': 'Daniel Barenboim', '얀손스': 'Jansons', '잔송스': 'Jansons',
+    '리히터': 'Richter', '아쉬케나지': 'Ashkenazy', '아슈케나지': 'Ashkenazy', '짐머만': 'Zimerman', '지메르만': 'Zimerman',
     '빈 필하모닉': 'Wiener Philharmoniker', '빈 필': 'Wiener Philharmoniker',
     '베를린 필하모닉': 'Berliner Philharmoniker', '베를린 필': 'Berliner Philharmoniker',
 }
@@ -62,6 +64,13 @@ def composers_in(text):
     text = unicodedata.normalize('NFC', text or '')
     found = {_SPELLINGS.get(word, word) for word in catalogue_words(text)} & _SURNAMES
     return found | {key for korean, key in _PROSE.items() if re.search(r'(?<![가-힣])' + re.escape(korean) + _PARTICLE, text)}
+
+
+def performers_in(text):
+    """Surnames of the people that a Korean sentence names. Orchestras are left out: their names vary by language."""
+    text = unicodedata.normalize('NFC', text or '')
+    return {catalogue_words(latin)[-1] for korean, latin in PERFORMERS.items() if '필' not in korean
+            and re.search(r'(?<![가-힣])' + re.escape(korean) + r'(?=[^가-힣]|$|의|가|는|은|이|을|를|와|과|도|에|보다|처럼)', text)}
 
 
 def _replace(text, korean, english):

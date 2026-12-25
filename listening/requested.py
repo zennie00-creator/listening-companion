@@ -66,6 +66,31 @@ def ambiguous_work(direction, genre=''):
     return f"{found[0]}은 {', '.join(found[1])} 가운데 어느 작품인가요?" if found else ''
 
 
+def only_names_work(direction):
+    """The request asks for one of the works above and nothing else: no performer, album, period or sound.
+    The planner may still label it as an album or performer search."""
+    work = named_work(direction)
+    if not work:
+        return False
+    composer, numbers = _SHARED[_LATIN.index(work[0])]
+    form, number = work[1].rsplit(' No. ', 1)
+    korean = next(name for name, english in _ENGLISH.items() if english == form)
+    rest = re.sub(composer, ' ', direction, flags=re.I)
+    rest = re.sub(rf'{korean.replace(" ", chr(92) + "s*")}|{form}|(?:제\s*)?{number}\s*번|(?:no\.?\s*|#\s*)?(?<!\d){number}(?!\d)', ' ', rest, flags=re.I)
+    rest = re.sub(r'추천\s*(?:해|부탁)?\s*(?:줘|주세요|드려요|드립니다|합니다|할게요)?(?:요)?|찾아\s*(?:줘|주세요)(?:요)?|(?:듣고|들어\s*보고)\s*(?:싶어|싶습니다|싶은)(?:요)?|'
+                  r'들려\s*(?:줘|주세요)(?:요)?|(?:음반|앨범|명반|녹음|연주|음악|곡)(?:들)?|좋은|다른|여러|(?:좀|의|을|를|은|는|이|가|로|으로)(?![가-힣])|'
+                  r'\b(?:please|recommend|recordings?|albums?|of|the|a|by|find|me|some|good)\b', ' ', rest, flags=re.I)
+    return not re.search(r'\w', rest)
+
+
+def shares_disc(title, work):
+    """The release title names music besides the requested work."""
+    composer = _SHARED[_LATIN.index(work[0])][0]
+    others = [name for name, _ in _SHARED if name != composer and re.search(name, title or '', re.I)]
+    forms = re.findall(r'concert[oi]|symphon(?:y|ies|ic)|sonata|quartet|rhapsod|variations|dances|preludes?|études?|etudes?|vocalise', title or '', re.I)
+    return bool(others or len(forms) > 1 or re.search(r'\bnos\.?\s*\d|\bno\.?\s*\d+\s*(?:[-–&,]|and)\s*\d', title or '', re.I))
+
+
 def without_count(summary):
     """The planner writes its summary before any album is looked up, so it cannot say how many there are."""
     parts = re.split(r'(?<=[.!?])\s+', summary or '')

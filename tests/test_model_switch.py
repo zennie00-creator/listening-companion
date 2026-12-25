@@ -110,12 +110,14 @@ class ScreenTests(unittest.TestCase):
             next(w for w in app.text_area if w.label == '오늘 듣고 싶은 음악').set_value(request)
             next(w for w in app.button if w.label == '나를 위한 음반 발견하기').click().run()
             self.assertFalse(app.exception)
+            self.first = app.session_state['recommendations'].get('albums')
             self.pressed = []
             for label in press:
                 next(w for w in app.button if w.label == label).click().run()
                 self.assertFalse(app.exception)
                 self.pressed.append([a['title'] for a in app.session_state['recommendations']['albums']])
             self.notes = Store(f'sqlite:///{folder}/t.db').list('note')
+            self.headings = [h.value for h in app.subheader]
             self.captions = [c.value for c in app.caption]
             self.result = app.session_state['recommendations']
             return [a['title'] for a in self.result['albums']], [c.args[3]['direction'] for c in ai.call_args_list]
@@ -226,6 +228,41 @@ class ScreenTests(unittest.TestCase):
             plan = dict(summary='', scope=scope, searches=leads)
             self.discover(OLD, '아쉬케나지의 라흐마니노프 피아노 협주곡 2번', plan, dict(searches=[], clarification='x'))
             self.assertEqual(1, len(self.result['albums']), scope)
+
+    def test_a_request_that_names_only_the_work_is_filled_whatever_the_planner_calls_it(self):
+        self.songs = [self.song(1, 'Sviatoslav Richter & Warsaw Philharmonic'), self.song(2, 'Vladimir Ashkenazy & London Symphony'),
+                      self.song(3, 'Krystian Zimerman & Boston Symphony')]
+        richter, ashkenazy = (dict(term='Rachmaninoff: Piano Concerto No. 2', artist=a, reason='', basisIds=[])
+                              for a in ('Sviatoslav Richter', 'Vladimir Ashkenazy'))
+        for scope, leads in (('exact_album', [ashkenazy, richter]), ('artist_focus', [ashkenazy, richter]), ('exact_album', [richter, richter])):
+            self.discover(OLD, '라흐마니노프 피아노 협주곡 2번', dict(summary='', scope=scope, searches=leads), dict(searches=[], clarification='x'))
+            self.assertEqual(3, len(self.result['albums']), scope)
+
+    def test_other_candidates_leave_out_the_performance_already_shown(self):
+        by = lambda credit: dict(matchedArtists=credit)
+        first = by('Sviatoslav Richter, Warsaw Philharmonic & Stanislaw Wislocki')
+        self.assertTrue(music.same_performers(first, by('Sviatoslav Richter, Warsaw National Philharmonic Orchestra & Stanislaw Wislocki')))
+        self.assertFalse(music.same_performers(by('Vladimir Ashkenazy, Royal Concertgebouw Orchestra & Bernard Haitink'),
+                                               by('Vladimir Ashkenazy, André Previn & London Symphony Orchestra')))
+        self.assertFalse(music.same_performers(by('Leonard Bernstein & London Symphony'), by('Leonard Bernstein & London Philharmonic')))
+
+    def test_other_candidates_are_other_performances_and_the_requested_work_is_the_heading(self):
+        both = 'Rachmaninov: Piano Concerto No. 2 & Tchaikovsky: Piano Concerto No. 1'
+        self.songs = [self.song(1, 'Sviatoslav Richter, Warsaw Philharmonic & Stanislaw Wislocki', both),
+                      self.song(2, 'Vladimir Ashkenazy, London Symphony Orchestra & André Previn'),
+                      self.song(3, 'Krystian Zimerman, Boston Symphony Orchestra & Seiji Ozawa'),
+                      self.song(4, 'Sviatoslav Richter, Warsaw National Philharmonic Orchestra & Stanislaw Wislocki', both),
+                      self.song(5, 'Yuja Wang, Mahler Chamber Orchestra & Claudio Abbado')]
+        plan = dict(summary='', scope='work_comparison', searches=[
+            dict(term='Rachmaninoff: Piano Concerto No. 2', artist='Sviatoslav Richter', reason='', basisIds=[])])
+        none = dict(searches=[], clarification='x')
+        self.discover(OLD, '라흐마니노프 피아노 협주곡 2번', plan, none)
+        self.assertEqual(4, self.headings.count('Rachmaninoff: Piano Concerto No. 2'))
+        self.assertTrue(any(both in c and '다른 곡도 함께' in c for c in self.captions))
+        self.discover(OLD, '라흐마니노프 피아노 협주곡 2번', plan, none, plan, none, press=['다른 후보 찾아보기'])
+        # All four performances were shown at once, so the other release of one of them is no new candidate.
+        self.assertEqual(4, len(self.first))
+        self.assertEqual([], self.result['albums'])
 
     def test_a_remix_credited_to_the_composer_is_not_a_recording_of_the_work(self):
         rows = [self.song(1, 'CJ MAR & Sergei Rachmaninoff'), self.song(2, 'Sergei Rachmaninoff & Philadelphia Orchestra')]
