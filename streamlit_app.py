@@ -118,6 +118,8 @@ def render_candidate(album, key, choose=True):
             if album.get('recordedYear'):
                 basis = '카탈로그 표기' if album.get('recordedBasis') == 'catalogue text' else '날짜가 있는 참고 자료'
                 st.caption(f"녹음 시기 · {album['recordedYear']}년 ({basis})")
+            elif album.get('sessionUnconfirmed'):
+                st.caption(f"별개 녹음인지 미확인 · 카탈로그의 수록곡 발매 연도({album['trackReleaseYear']})가 달라 비교 후보로 표시합니다. 재발매일 수 있습니다.")
             elif album.get('verifiedWork'):
                 st.caption('녹음 시기 미확인 · 발매일은 녹음 시기가 아닙니다.')
             if album.get('sourceNote'):

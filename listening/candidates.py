@@ -31,6 +31,8 @@ class Candidate:
     # When a dated reference was reviewed. observed_at stays empty for references.
     checked_at: str = ''
     playback: str = 'unverified'
+    # Catalogue release year of the track. It can hint at another session, never prove one.
+    track_release_year: str = ''
 
     def __post_init__(self):
         if self.evidence not in EVIDENCE:
@@ -55,7 +57,8 @@ class Candidate:
                    work=album.get('verifiedWork') or album.get('referenceWork') or '',
                    session=album.get('recordedYear') or '', session_basis=album.get('recordedBasis') or '',
                    catalogue_numbers=tuple(album.get('catalogueNumbers') or ()),
-                   checked_at=album.get('catalogueCheckedAt') or '')
+                   checked_at=album.get('catalogueCheckedAt') or '',
+                   track_release_year=album.get('trackReleaseYear') or '')
 
     @classmethod
     def browse_album(cls, item, observed_at):

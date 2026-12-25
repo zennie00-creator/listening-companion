@@ -99,6 +99,22 @@ class SelectionTests(unittest.TestCase):
         self.assertGreaterEqual(result['diagnostics']['rejected']['session unknown'], 1)
         self.assertTrue(any('session unverified' in e.get('reason', '') for e in trace))
 
+    def test_possible_sessions_are_labelled_and_never_counted(self):
+        track = 'Symphony No. 9: IV. Finale'
+        rows = [album(i, 'Nine', 'Karajan & BPO', track, trackReleaseYear=year)
+                for i, year in enumerate(('1984', '1984', '1977', '1963'), 1)]
+        rows = [dict(row, title=f'Nine {row["id"]}') for row in rows]
+        lead = search('Karajan', 'Nine', composer='Beethoven', workAliases=['Symphony No. 9'])
+        result, _ = run([lead, dict(lead)], 'artist_focus', found={'Karajan': rows})
+        self.assertEqual([(a['trackReleaseYear'], bool(a.get('sessionUnconfirmed'))) for a in result['albums']],
+                         [('1984', False), ('1977', True), ('1963', True)])
+        self.assertEqual(result['diagnostics']['unconfirmed_sessions'], 2)
+        self.assertEqual(result['diagnostics']['rejected'], {'session unknown': 1})
+        self.assertFalse(any(a['metadata']['session'] for a in result['albums']))
+        note = dict(id='n', albumId=rows[0]['id'], album=rows[0])
+        result, _ = run([lead], 'artist_focus', found={'Karajan': rows}, notes=[note], include_heard=False)
+        self.assertEqual(result['albums'], [])
+
     def test_heard_work_does_not_hide_other_works_by_the_same_performers(self):
         heard = album(1, 'Beethoven 5', 'Karajan & BPO', 'Beethoven: Symphony No. 5: I. Allegro')
         other = album(2, 'Beethoven 9', 'Karajan & BPO', 'Beethoven: Symphony No. 9: IV. Finale')
@@ -180,9 +196,9 @@ class ExplanationTests(unittest.TestCase):
         rows = [dict(kind='song', collectionId=1, trackName=name, artistName='Orchestra')
                 for name in ('The Firebird: Finale', 'The Rite of Spring: Dance')]
         get.return_value.json.return_value = {'results': rows}
-        named = music.release_track({'id': 'itunes-us-1'}, 'Orchestra', 'The Rite of Spring')
+        named = music.release_track({'id': 'itunes-us-1'}, 'Orchestra', ('Rite — Orchestra', 'The Rite of Spring'))
         self.assertEqual((named['matchedTrack'], named['trackNamesTitle']), (rows[1]['trackName'], True))
-        example = dict(album(1, 'Showpieces', 'Orchestra'), **music.release_track({'id': 'itunes-us-1'}, 'Orchestra', 'Showpieces'))
+        example = dict(album(1, 'Showpieces', 'Orchestra'), **music.release_track({'id': 'itunes-us-1'}, 'Orchestra', ('Showpieces',)))
         self.assertEqual(Candidate.catalogue(example).evidence, 'release')
 
 

@@ -69,7 +69,7 @@ def verify_lead(search, lead, broad, audio, guide):
     for album in found:
         if (audio and not album.get('matchedTrack') and album.get('country') == 'US'
                 and album.get('provider') == 'Apple Music' and origin == 'live'):
-            album = dict(album, **music.release_track(album, artist, search.get('albumTitle') or search['term']))
+            album = dict(album, **music.release_track(album, artist, (search.get('albumTitle'), search['term'])))
         year, basis = music.session_year(album)
         verified.append(dict(album, catalogueOrigin='reference' if album.get('referenceOnly') else origin,
                              recordedYear=year, recordedBasis=basis))
@@ -92,8 +92,9 @@ def _verdict(entry, pool, accepted, broad, excluded_ids, excluded_keys):
                 and not (year and other_album.get('recordedYear') and year != other_album['recordedYear'])):
             return 'excluded version'
     keys = edition_keys(album)
-    taken = set(excluded_keys).union(*(edition_keys(a['album']) for a in accepted))
-    relation = shared_edition(keys, taken)
+    if shared_edition(keys, excluded_keys):
+        return 'excluded version'
+    relation = shared_edition(keys, set().union(*(edition_keys(a['album']) for a in accepted)))
     if relation or any(album_identity(a['album']['id']) == ident for a in accepted):
         return 'session unknown' if relation == 'unknown' else 'same edition'
     if broad:
@@ -129,6 +130,21 @@ def choose(pool, broad, excluded_ids=(), excluded_keys=(), limit=TARGET):
         else:
             accepted.append(entry)
     return accepted, rejected
+
+
+def possible_sessions(accepted, rejected, limit=TARGET):
+    """Fill a comparison with releases that may be another session, one for each track
+    release year. That year does not prove a session, so callers must label these."""
+    extra = []
+    for entry, reason in rejected:
+        year = entry['album'].get('trackReleaseYear')
+        if reason != 'session unknown' or not year or len(accepted) + len(extra) >= limit:
+            continue
+        keys = edition_keys(entry['album'])
+        related = [o for o in accepted + extra if shared_edition(keys, edition_keys(o['album']))]
+        if all(o['album'].get('trackReleaseYear') not in ('', None, year) for o in related):
+            extra.append(entry)
+    return extra
 
 
 def _finish(card, origin):
@@ -218,8 +234,12 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
         shortage.append('supplemental plan skipped')
         music.discovery_event('supplemental plan skipped', reason='less than 16 seconds remaining')
 
-    albums = []
-    for entry in accepted:
+    albums, distinct = [], len(accepted)
+    extra = [] if broad else possible_sessions(accepted, rejected)
+    accepted = accepted + extra
+    for index, entry in enumerate(accepted):
+        if index >= distinct:
+            entry = dict(entry, album=dict(entry['album'], sessionUnconfirmed=True))
         album = dict(entry['album'] | guide.get(entry['album']['id'], {}), basisIds=entry['search']['basisIds'])
         card = explain(album, entry['search']['reason'], audio, orchestral)
         albums.append(_finish(card, entry['album']['catalogueOrigin']))
@@ -258,8 +278,12 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
 
     albums = albums[:TARGET]
     origins = Counter(a['catalogueOrigin'] for a in albums)
-    reasons = Counter(reason for _, reason in rejected)
-    diagnostics = dict(target=TARGET, live=origins['live'], reference=origins['reference'], verified=len(pool),
+    shown = {a['id'] for a in albums}
+    # Several leads can return the same release. Count each release once.
+    reasons = Counter(reason for _, reason in {(entry['album']['id'], reason) for entry, reason in rejected
+                                               if entry['album']['id'] not in shown})
+    diagnostics = dict(target=TARGET, live=origins['live'],
+                       unconfirmed_sessions=len(extra), reference=origins['reference'], verified=len(pool),
                        rejected=dict(reasons), shortage=sorted(set(shortage)) if origins['live'] < TARGET else [])
     music.discovery_event('selection', **diagnostics)
     return {'plan': plan, 'albums': albums, 'errors': list(dict.fromkeys(errors)),

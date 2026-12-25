@@ -335,10 +335,10 @@ def track_experiment(track, orchestral=False):
     return f'〈{track}〉 — {task}'
 
 
-def release_track(album, artist, title=''):
+def release_track(album, artist, titles=()):
     """Select a credited example track from this exact release for an album-level lead.
 
-    Prefer a track that names the requested title. trackNamesTitle records whether
+    Prefer a track that names a requested title. trackNamesTitle records whether
     one was found: another track proves the credit, not the requested work."""
     import requests
     ident = album_identity(album['id'])
@@ -352,7 +352,7 @@ def release_track(album, artist, title=''):
         return {}
     credited = [row for row in rows if row.get('kind') == 'song' and str(row.get('collectionId')) == ident
                 and row.get('trackName') and contains_name(row.get('artistName') or '', artist)]
-    named = [row for row in credited if title and contains_name(row['trackName'], title)]
+    named = [row for row in credited if any(contains_name(row['trackName'], title) for title in titles if title)]
     for row in (named or credited)[:1]:
         return dict(matchedTrack=row['trackName'], matchedArtists=row['artistName'], trackNamesTitle=bool(named))
     return {}
@@ -391,6 +391,7 @@ def work_recordings(term, artist, aliases, composer=''):
                     continue
                 alias = next(name for name in numbered or aliases if contains_name(title, name))
                 albums.setdefault(album['id'], dict(album, matchedTrack=title, matchedArtists=row['artistName'],
+                                                    trackReleaseYear=(row.get('releaseDate') or '')[:4],
                                                     verifiedComposer=composer_key(composer),
                                                     verifiedWork=': '.join(filter(None, (composer, alias)))))
         discovery_event('work filter', query=query, matched=len(albums))
