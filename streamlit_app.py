@@ -16,7 +16,7 @@ from listening.music import (MusicError, apple_albums, brainz_albums, manual_alb
                               discover_album, edition_keys, plan_searches, photo_clues, normalize, work_recordings, recording_options, catalogue_recordings,
                               discovery_budget, discovery_event, remaining_discovery_time, broad_discovery, varied_searches,
                               performer_key, sound_requested, listening_cue, recording_evidence, broad_editorial_fallback,
-                              rejects_itself, ALREADY_SEARCHED)
+                              rejects_itself, same_performers, same_coupling, ALREADY_SEARCHED)
 from listening.requested import ambiguous_work, claims_session, named_work, recorded_year, requested_years, supported_reason, undated_lead, without_count
 
 st.set_page_config(page_title='Listening Companion', page_icon='🎧', layout='wide')
@@ -222,6 +222,8 @@ def _find_recommendations(store, notes, api_key, model, request, more):
     guide = {a['id']: a for a in recording_options(request['direction'], excluded)
              if not edition_keys(a) & excluded_keys}
     work = None if guide else named_work(request['direction'])
+    one_performer = len(plan['searches']) > 1 and len({normalize(s['artist']) for s in plan['searches']}) == 1
+    open_choice = plan.get('scope') not in ('exact_album', 'artist_focus') and not one_performer
     broad = not guide and broad_discovery(request['direction'], plan)
     audio = sound_requested(request['direction'], request['goals'])
     artist_keys, credit_keys, named_rows = set(), set(), None
@@ -263,7 +265,7 @@ def _find_recommendations(store, notes, api_key, model, request, more):
                 elif work and not search.get('workAliases'):
                     # An album title rarely prints the work in full ('Piano Concertos Nos. 2 & 3'), so check its tracks.
                     candidates = (work_recordings(search['term'], search['artist'], [work[1]], work[0])
-                                  or discover_album(search.get('albumTitle') or search['term'], search['artist'], live_catalogue))
+                                  or discover_album(search.get('albumTitle') or search['term'], search['artist'], live_catalogue, work[0]))
                 elif search.get('workAliases'):
                     tracks = work_recordings(search['term'], search['artist'], search['workAliases'], search.get('composer', ''))
                     candidates = sorted(tracks, key=lambda a: a['id'] not in guide)
@@ -287,6 +289,9 @@ def _find_recommendations(store, notes, api_key, model, request, more):
                     credit = performer_key(album.get('matchedArtists') or album['artists'])
                     if keys & excluded_keys or any(a['id'] == album['id'] for a in albums) or (broad and credit and credit in credit_keys):
                         discovery_event('duplicate edition or performer')
+                        continue
+                    if any(same_coupling(album, a) or (work and open_choice and same_performers(album, a)) for a in albums):
+                        discovery_event('same performers', id=ident)
                         continue
                     excluded_keys.update(keys)
                     artist_keys.add(artist_key)
@@ -323,8 +328,6 @@ def _find_recommendations(store, notes, api_key, model, request, more):
         except MusicError as error:
             errors.append(str(error))
     proposed = len(albums)
-    one_performer = len(plan['searches']) > 1 and len({normalize(s['artist']) for s in plan['searches']}) == 1
-    open_choice = plan.get('scope') not in ('exact_album', 'artist_focus') and not one_performer
     if work and not named and not wanted_years and (not albums or len(albums) < 3 and open_choice):
         # Too few of the proposed performers could be verified; the catalogue may list more recordings of the work.
         discovery_event('named work looked up', work=' '.join(work))

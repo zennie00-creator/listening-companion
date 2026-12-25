@@ -44,6 +44,38 @@ def names_composer(text, composer):
     return any(contains_name(text, name) for name in (group or (composer,)))
 
 
+_ENSEMBLE = re.compile(r'orch|phil|symphon|sinfoni|kapelle|ensemble|choir|chorus|\bchor\b', re.I)
+
+
+def performer_credit(row):
+    """MusicBrainz prints 'composer, composer; performer, performer'. A composer is no performer."""
+    credit = row.get('artists') or ''
+    return credit.split(';', 1)[-1].strip() if row.get('provider') == 'MusicBrainz' else credit
+
+
+def composer_credit(credit, artist, composer):
+    """The proposed performer is the composer, and nothing shows that they play: remixes, sound libraries
+    and other pianists' releases credit the composer too. An orchestra beside them does show it."""
+    return bool(composer) and names_composer(artist, composer) and not _ENSEMBLE.search(credit)
+
+
+def same_performers(album, other):
+    """One credit names the same people as the other, or fewer of them, and no different orchestra."""
+    sides = []
+    for item in (album, other):
+        parts = [p for p in re.split(r'\s*(?:&|;|/|,|\band\b)\s*', item.get('matchedArtists') or performer_credit(item), flags=re.I) if p]
+        sides.append(({normalize(p) for p in parts if not _ENSEMBLE.search(p)}, {normalize(p) for p in parts if _ENSEMBLE.search(p)}))
+    (people, bands), (others, other_bands) = sides
+    return bool(people and others) and (people <= others or others <= people) and not (bands and other_bands and not bands & other_bands)
+
+
+def same_coupling(album, other):
+    """Two catalogues list one release: the same numbered works by the same performers."""
+    works = [sorted(re.findall(r'(symphony|concerto|sonata|quartet)\s+no\.?\s*(\d+)', a.get('title') or '', re.I)) for a in (album, other)]
+    works = [[(form.lower(), number) for form, number in found] for found in works]
+    return album.get('provider') != other.get('provider') and bool(works[0]) and sorted(works[0]) == sorted(works[1]) and same_performers(album, other)
+
+
 def edition_keys(album):
     """Conservative aliases for a release or a movement with the same credits."""
     title = album.get('title') or ''
@@ -325,7 +357,8 @@ def work_recordings(term, artist, aliases, composer=''):
         albums = {}
         for row in apple_search(query, 'song'):
             title = row.get('trackName') or ''
-            if row.get('kind') != 'song' or not contains_name(row.get('artistName') or '', artist):
+            if (row.get('kind') != 'song' or not contains_name(row.get('artistName') or '', artist)
+                    or composer_credit(row['artistName'], artist, composer)):
                 continue
             if not any(contains_name(title, name) for name in numbered or aliases):
                 continue
@@ -351,8 +384,7 @@ def catalogue_recordings(composer, title):
                 or not names_composer(row.get('collectionName') or '', composer)
                 # An orchestral work by one player is an arrangement.
                 or not (re.search('Sonata|Quartet', title) or '|' in credit or ',' in row['artistName'])
-                # Remixes and sound libraries credit the composer in place of an orchestra.
-                or (names_composer(row['artistName'], composer) and not re.search(r'orch|phil|symphon|sinfoni|kapelle', row['artistName'], re.I))):
+                or composer_credit(row['artistName'], row['artistName'], composer)):
             continue
         album = apple_collection(row)
         if album and album['id'] not in albums:
@@ -526,7 +558,7 @@ def rejects_itself(reason):
                           r'|맞지 않아 제외|제외(?:했|합니다|하였)', reason or ''))
 
 
-def discover_album(title, artist, lookup):
+def discover_album(title, artist, lookup, composer=''):
     """Resolve a proposed album against actual release titles and credits."""
     # Plans sometimes put the release credit at either end of a display title.
     # Strip only a delimited, exact copy; keep the artist check independent.
@@ -547,7 +579,8 @@ def discover_album(title, artist, lookup):
             errors.append(exc)
             continue
         def named(name):
-            return [row for row in rows if contains_name(row['title'], name) and contains_name(row['artists'], artist)]
+            return [row for row in rows if contains_name(row['title'], name) and contains_name(performer_credit(row), artist)
+                    and not composer_credit(performer_credit(row), artist, composer)]
         matches, wider = named(title), wider_title(title, artist)
         if wider and not matches:
             matches = [dict(row, sessionClaimed=True) if re.search(r'(?:19|20)\d\d', title) else row for row in named(wider)]
