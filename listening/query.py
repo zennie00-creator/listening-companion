@@ -23,6 +23,9 @@ PERFORMERS = {
     '빌헬름 푸르트벵글러': 'Wilhelm Furtwängler', '푸르트벵글러': 'Furtwängler', '마리스 얀손스': 'Mariss Jansons',
     '베르나르트 하이팅크': 'Bernard Haitink', '하이팅크': 'Haitink', '피에르 불레즈': 'Pierre Boulez',
     '글렌 굴드': 'Glenn Gould', '빌 에반스': 'Bill Evans', '키스 자렛': 'Keith Jarrett', '마일스 데이비스': 'Miles Davis',
+    '임윤찬': 'Yunchan Lim', '비킹구르 올라프손': 'Víkingur Ólafsson', '머레이 페라이어': 'Murray Perahia',
+    '베아트리체 라나': 'Beatrice Rana', '랑랑': 'Lang Lang', '세묜 비치코프': 'Semyon Bychkov',
+    '야닉 네제-세겡': 'Yannick Nézet-Séguin',
     '빈 필하모닉': 'Wiener Philharmoniker', '빈 필': 'Wiener Philharmoniker',
     '베를린 필하모닉': 'Berliner Philharmoniker', '베를린 필': 'Berliner Philharmoniker',
 }
@@ -88,3 +91,15 @@ def search_terms(text):
     """Queries to try in order for every provider: canonical English, then the original."""
     original = (text or '').strip()
     return list(dict.fromkeys(filter(None, (catalogue_english(original), original))))
+
+
+def roon_text(album):
+    """Short search text for Roon: catalogue title and at most two performers, or ''.
+
+    Unknown Korean names are left out, never guessed. Nothing here contacts Roon."""
+    title = re.sub(r'\([^()]*\)|\[[^\[\]]*\]', ' ', album.get('title') or '')
+    title = catalogue_english(re.sub(r'\s-\s(?:Single|EP)\s*$', '', title)) or title
+    credit = album.get('matchedArtists') or album.get('artists') or ''
+    names = [catalogue_english(name) for name in re.split(r'\s*(?:,|;|&|·)\s*', credit)]
+    names = [name for name in dict.fromkeys(names) if name and name.casefold() != 'various artists']
+    return ' '.join(' '.join([title, *names[:2]]).replace(':', ' ').split())

@@ -9,7 +9,8 @@ from urllib.parse import urlsplit, quote
 import streamlit as st
 from PIL import Image
 from listening.discovery import select_recordings
-from listening.query import search_terms
+from listening.query import search_terms, roon_text
+from listening.copy_button import copy_page
 from listening.auth import setting, valid_password, valid_secret_password
 from listening.store import Store, Conflict, now
 from listening.notion_store import NotionStore, NotionError
@@ -100,6 +101,17 @@ def choose_album(album):
     st.rerun()
 
 
+def roon_copy(album):
+    text = roon_text(album)
+    if text:
+        if hasattr(st, 'iframe'):
+            st.iframe(copy_page(text), height=46)
+        else:  # Streamlit before st.iframe; components.v1.html is being removed.
+            import streamlit.components.v1 as components
+            components.html(copy_page(text), height=46)
+        st.caption('Roon 검색어 · ' + text)
+
+
 def render_candidate(album, key, choose=True):
     with st.container(border=True):
         a, b = st.columns([1, 3])
@@ -109,6 +121,7 @@ def render_candidate(album, key, choose=True):
             a.caption('공식 재킷 미확인')
         with b:
             show_album(album)
+            roon_copy(album)
             if album.get('referenceOnly'):
                 st.caption('참고 음반 · 카탈로그 페이지 확인일 ' + album.get('catalogueCheckedAt', '미상') + ' · 현재 제공·재생 여부 미확인')
                 st.caption('자료 대상 작품 · ' + album.get('referenceWork', ''))
@@ -391,6 +404,7 @@ def editorial_page(store):
             st.caption(item['release'])
             st.write(item['reason'])
             st.link_button('Apple Music에서 듣기 ↗', item['catalogue']['url'])
+            roon_copy({'title': item['album'], 'artists': item['artists']})
             if st.button('감상 포인트 보기', key='detail_' + item['id']):
                 st.session_state['curated_detail'] = item['id']
     item = next((r for r in curated if r['id'] == st.session_state.get('curated_detail')), None)

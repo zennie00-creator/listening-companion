@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 from listening.store import Store
 
+CURATED = 13  # Albums in the review comparison on the same page.
 HAS_STREAMLIT = importlib.util.find_spec('streamlit') is not None
 
 
@@ -53,6 +54,7 @@ class UITests(unittest.TestCase):
         self.assertTrue(any('BBC Music Magazine Awards' in w.value for w in at.markdown))
         self.assertEqual(len([w for w in at.button if w.label == '이 음반으로 감상 남기기']), 3)
         self.assertFalse(any('맞는 음반을 확인하지 못' in w.value for w in at.info))
+        self.assertEqual(len([w for w in at.caption if w.value.startswith('Roon 검색어 · ')]), 3 + CURATED)
 
     def test_direct_korean_search_uses_catalogue_spelling_then_original(self):
         row = dict(id='itunes-us-1', title='Mahler: Symphony No. 2', artists='Gilbert Kaplan', provider='Apple Music',
