@@ -367,6 +367,49 @@ def brainz_albums(query):
 REASONING_EFFORT = {'gpt-6-luna': 'none'}
 
 
+class AIReplyError(MusicError):
+    """The service answered, but not with a result that can be used."""
+    MESSAGES = {
+        'incomplete': 'AI 답변이 끝나기 전에 끊겼습니다. 입력은 그대로 있으니 다시 시도해 주세요. 반복되면 요청을 짧게 나눠 주세요.',
+        'filtered': 'AI가 이 요청에 답하지 않았습니다. 표현을 바꿔 다시 시도하거나 직접 검색해 주세요.',
+        'refusal': 'AI가 이 요청에 답하지 않았습니다. 표현을 바꿔 다시 시도하거나 직접 검색해 주세요.',
+        'failed': 'AI 서비스가 답변을 만들지 못했습니다. 입력은 그대로 있으니 잠시 후 다시 시도해 주세요.',
+        'format': 'AI 답변의 형식이 올바르지 않습니다. 입력은 그대로 있으니 다시 시도해 주세요.',
+    }
+
+    def __init__(self, kind):
+        super().__init__(self.MESSAGES[kind])
+        self.kind = kind
+        discovery_event('model reply rejected', reason=kind)
+
+
+def reply_json(payload):
+    """The JSON object in a finished Responses API reply. Anything else is an error:
+    text from a stopped reply can parse and still be missing part of the answer."""
+    if not isinstance(payload, dict):
+        raise AIReplyError('format')
+    output = payload.get('output') if isinstance(payload.get('output'), list) else []
+    parts = [part for row in output if isinstance(row, dict) and isinstance(row.get('content'), list)
+             for part in row['content'] if isinstance(part, dict)]
+    status = payload.get('status', 'completed')
+    if status == 'incomplete':
+        details = payload.get('incomplete_details')
+        raise AIReplyError('filtered' if isinstance(details, dict) and details.get('reason') == 'content_filter' else 'incomplete')
+    if status != 'completed' or payload.get('error'):
+        raise AIReplyError('failed')
+    if any(part.get('type') == 'refusal' for part in parts):
+        raise AIReplyError('refusal')
+    try:
+        result = json.loads(''.join(part.get('text', '') for part in parts if part.get('type') == 'output_text'))
+    except (TypeError, ValueError):
+        raise AIReplyError('format') from None
+    if not isinstance(result, dict):
+        raise AIReplyError('format')
+    usage = payload.get('usage') if isinstance(payload.get('usage'), dict) else {}
+    discovery_event('model reply', model=payload.get('model'), output_tokens=usage.get('output_tokens'))
+    return result
+
+
 def ai_json(key, model, instructions, content, image=None):
     import requests
     message = [{'type': 'input_text', 'text': json.dumps(content, ensure_ascii=False)}]
@@ -383,9 +426,7 @@ def ai_json(key, model, instructions, content, image=None):
             json=body, timeout=discovery_timeout(40, 20))
         if not response.ok:
             raise MusicError(f'AI 서비스 응답 오류 ({response.status_code}). 입력과 기록은 유지됩니다.')
-        payload = response.json()
-        text = ''.join(p.get('text', '') for row in payload.get('output', []) for p in row.get('content', []) if p.get('type') == 'output_text')
-        return json.loads(text)
+        return reply_json(response.json())
     except MusicError:
         raise
     except (requests.RequestException, ValueError, TypeError):

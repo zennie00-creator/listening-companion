@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -52,6 +53,27 @@ class UITests(unittest.TestCase):
         self.assertTrue(any('BBC Music Magazine Awards' in w.value for w in at.markdown))
         self.assertEqual(len([w for w in at.button if w.label == '이 음반으로 감상 남기기']), 3)
         self.assertFalse(any('맞는 음반을 확인하지 못' in w.value for w in at.info))
+
+    def test_cut_off_ai_reply_keeps_the_request_and_the_button_retries(self):
+        direction, submit = 'Mozart Jupiter album recommended by audiophiles', '나를 위한 음반 발견하기'
+        plan = {'summary': '비교', 'searches': [{'term': 'Mozart Jupiter', 'artist': 'Charles Mackerras', 'option': 1}]}
+        def reply(status):
+            return {'status': status, 'output': [{'content': [{'type': 'output_text', 'text': json.dumps(plan)}]}]}
+        with patch.dict(os.environ, {'OPENAI_API_KEY': 'unit-test'}), patch('requests.post') as post, \
+                patch('listening.music.catalogue_get', side_effect=AssertionError('no catalogue call expected')):
+            post.return_value.ok = True
+            post.return_value.json.side_effect = [reply('incomplete'), reply('completed')]
+            at = self.AppTest.from_file(self.path, default_timeout=30).run()
+            next(w for w in at.text_area if w.label == '오늘 듣고 싶은 음악').set_value(direction)
+            next(w for w in at.button if w.label == submit).click().run()
+            self.assertTrue(any('끊겼습니다' in w.value for w in at.error))
+            self.assertNotIn('recommendations', at.session_state)
+            self.assertEqual(1, post.call_count)  # No hidden second paid call.
+            self.assertEqual(direction, next(w for w in at.text_area if w.label == '오늘 듣고 싶은 음악').value)
+            next(w for w in at.button if w.label == submit).click().run()
+        self.assertFalse(at.error)
+        self.assertEqual(2, post.call_count)
+        self.assertTrue(at.session_state['recommendations']['albums'])
 
     def test_empty_personalized_catalogue_search_uses_eligible_work_recordings(self):
         direction = 'Mozart Jupiter album recommended by audiophiles'
