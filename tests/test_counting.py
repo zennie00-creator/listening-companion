@@ -85,6 +85,12 @@ class CueTests(unittest.TestCase):
         result, _ = run([lead], 'discovery', '대편성 관현악 추천', {'Conductor': [dict(self.row, insteadOf='Conductor')]})
         self.assertEqual([('', lead['listen'])], [(a['reason'], a['listen']) for a in result['albums']])
 
+    def test_a_stand_in_keeps_a_reason_about_the_composition(self):
+        lead = dict(search('Conductor', 'x', composer='Mahler', workAliases=['Symphony No. 5']),
+                    reason='낮은 금관이 두텁게 쌓이는 곡이라 요청에 맞습니다. 지휘자의 느린 템포 해석이 돋보입니다. Conductor가 뛰어납니다.')
+        result, _ = run([lead], 'discovery', '대편성 관현악 추천', {'Conductor': [dict(self.row, insteadOf='Conductor')]})
+        self.assertEqual('낮은 금관이 두텁게 쌓이는 곡이라 요청에 맞습니다.', result['albums'][0]['reason'])
+
 
 class ConditionTests(unittest.TestCase):
     def test_excluded_names(self):

@@ -17,7 +17,7 @@ from .explanation import explain, unrated
 from .identity import catalogue_words, composer_key, edition_keys, performer_key, reference_work_keys, shared_edition, soloists, work_keys
 from .links import MusicError
 from .query import catalogue_english, composers_in
-from .requested import (asks_period, claims_session, named_work, only_names_work, recorded_span, requested_count, requested_years, supported_reason, undated_lead,
+from .requested import (about_the_music, asks_period, claims_session, named_work, only_names_work, recorded_span, requested_count, requested_years, supported_reason, undated_lead,
                         without_count, year_fits)
 from .store import now
 from .verify import another_composer, asked_performers, asked_work, asked_works, check_work, composers_named, credited, excluded_names, names_nothing, title_of
@@ -648,7 +648,7 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
         if spots and (open_work or album.get('lookedUp')) and 'group' not in entry['search']:
             # Every card holds the same composition, so a place in it serves each performance.
             listen = listen or spots[index % len(spots)]
-        card = explain(album, '' if 'insteadOf' in album else supported_reason(entry['search']['reason'], album), audio, orchestral,
+        card = explain(album, supported_reason(about_the_music(entry['search']['reason'], album['insteadOf'] or '') if 'insteadOf' in album else entry['search']['reason'], album), audio, orchestral,
                        listen or (None if not any(s.get('listen') for s in leads) else ''))
         if index >= distinct:
             card['direction'] = 'session' if index < distinct + len(extra) else 'unsure'

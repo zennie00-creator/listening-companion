@@ -198,6 +198,15 @@ def requested_years(direction):
     return years
 
 
+def about_the_music(reason, performer=''):
+    """Keep the sentences that explain the choice of a composition. One that speaks of a performance, performer or
+    release belongs to the album the AI proposed, not to another performance found in its place."""
+    kept = [s for s in re.split(r'(?<=[.!?])\s+', (reason or '').strip()) if s and not re.search(
+        r'연주|해석|지휘|녹음|음반|앨범|명반|판본|라이브|실황|음색|음질|사운드|악단|단원|필하모|피아니스트|바이올리니스트|첼리스트|거장|perform|record|conduct|album|interpret', s, re.I)]
+    names = [name for name in re.findall(r'[^\W\d_]{3,}', performer) if name.lower() not in ('the', 'and', 'trio')]
+    return ' '.join(s for s in kept if not any(name.lower() in s.lower() for name in names))
+
+
 def supported_reason(reason, album):
     """Drop an explanation that dates the music unless the catalogue states that recording year.
     A release date is no evidence: the same session is released many times."""

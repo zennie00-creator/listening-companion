@@ -196,7 +196,7 @@ def render_candidate(album, key, choose=True, asked=None):
                 cue = 'AI 청취 제안 · 음질 미검증 · ' if album.get('soundRequested') else 'AI 청취 제안 · '
                 if album.get('listen'):
                     if album.get('reason'):
-                        st.write('AI가 고른 이유 · ' + album['reason'])
+                        st.write(('AI가 이 곡을 고른 이유 · ' if 'insteadOf' in album else 'AI가 고른 이유 · ') + album['reason'])
                     st.write(cue + album['listen'])
                 else:
                     st.write(cue + album['reason'])
