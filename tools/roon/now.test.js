@@ -4,13 +4,13 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
-const {view, composerOnly, albumPerformers, performerCache, createServer, stateFile, parse, hostNames, stayConnected, forgetFailed, meter} = require('./now');
+const {view, composerOnly, watchZones, createServer, stateFile, parse, hostNames, stayConnected, forgetFailed, meter} = require('./now');
 
 const zone = (name, state, line1, extra = {}) => ({display_name: name, zone_id: 'id-' + name, state,
   now_playing: line1 && {three_line: {line1, line2: '[[7|Artist A]] / Artist B', line3: 'Album'}, seek_position: 0, length: 60, image_key: 'k'}, ...extra});
 
-async function serve(core, wanted, use, names) {
-  const server = createServer(() => core, wanted, null, names);
+async function serve(zones, wanted, use, names) {
+  const server = createServer(() => zones, wanted, null, names);
   await new Promise(done => server.listen(0, '127.0.0.1', done));
   const { port } = server.address();
   const get = (url, headers = {}, method = 'GET') => new Promise((resolve, reject) => http.request({port, host: '127.0.0.1', path: url, method, headers}, res => {
@@ -18,7 +18,6 @@ async function serve(core, wanted, use, names) {
   }).on('error', reject).end());
   try { await use(get, port); } finally { server.close(); }
 }
-const coreWith = zones => ({services: {RoonApiTransport: {get_zones: cb => cb(false, {zones})}}});
 
 test('playing zones come first, stopped zones are left out and link markup is removed', () => {
   const rows = view([zone('A', 'paused', 'Two'), zone('B', 'stopped', 'Old'), zone('C', 'playing', 'One'), zone('D', 'playing')]);
@@ -33,13 +32,13 @@ test('missing lines stay empty, as with radio', () => {
 });
 
 test('a chosen zone hides the others and a wrong name is reported', async () => {
-  const core = coreWith([zone('A', 'playing', 'One'), zone('B', 'playing', 'Secret')]);
+  const core = [zone('A', 'playing', 'One'), zone('B', 'playing', 'Secret')];
   await serve(core, 'A', async get => assert.equal((await get('/now')).body.includes('Secret'), false));
   await serve(core, 'X', async get => assert.deepEqual(JSON.parse((await get('/now')).body).zones, []));
 });
 
 test('other host names and writes are refused, and no cross-site access is granted', async () => {
-  await serve(coreWith([zone('A', 'playing', 'One')]), undefined, async get => {
+  await serve([zone('A', 'playing', 'One')], undefined, async get => {
     assert.equal((await get('/now', {host: 'evil.example'})).status, 403);
     assert.equal((await get('/now', {}, 'POST')).status, 405);
     assert.equal((await get('/constructor')).status, 404);
@@ -49,15 +48,27 @@ test('other host names and writes are refused, and no cross-site access is grant
   });
 });
 
-test('no connection and a Roon error give a message without tracks', async () => {
-  await serve(null, undefined, async get => assert.match(JSON.parse((await get('/now')).body).message, /승인/));
-  const broken = {services: {RoonApiTransport: {get_zones: cb => cb('NetworkError')}}};
-  await serve(broken, undefined, async get => assert.match(JSON.parse((await get('/now')).body).message, /응답하지/));
+test('no answer from Roon gives a message without tracks', async () => {
+  await serve(null, undefined, async get => {
+    const data = JSON.parse((await get('/now')).body);
+    assert.match(data.message, /승인/);
+    assert.deepEqual(data.zones, []);
+  });
 });
 
-test('get_zones is the only transport request', () => {
-  const source = fs.readFileSync(path.join(__dirname, 'now.js'), 'utf8');
-  assert.deepEqual([...source.matchAll(/RoonApiTransport\.(\w+)/g)].map(m => m[1]), ['get_zones']);
+test('one subscription follows changes and nothing else is requested', async () => {
+  const requests = []; let report;
+  const transport = new Proxy({}, {get: (_, name) => (...args) => { requests.push(name); report = args.at(-1); }});
+  const watch = watchZones({services: {RoonApiTransport: transport}});
+  assert.equal(watch.zones(), null);
+  report('Subscribed', {zones: [zone('A', 'playing', 'One'), zone('B', 'paused', 'Two')]});
+  report('Changed', {zones_seek_changed: [{zone_id: 'id-A', seek_position: 42}, {zone_id: 'gone', seek_position: 1}]});
+  report('Changed', {zones_removed: ['id-B'], zones_added: [zone('C', 'paused', 'Three')]});
+  assert.deepEqual(view(watch.zones()).map(r => [r.zone, r.position]), [['A', 42], ['C', 0]]);
+  await serve(watch.zones(), undefined, async get => { for (let i = 0; i < 20; i++) await get('/now'); });
+  assert.deepEqual(requests, ['subscribe_zones']);
+  report('NetworkError');
+  assert.equal(watch.zones(), null);
 });
 
 test('the approval file is private and survives a restart', () => {
@@ -79,7 +90,7 @@ test('home network access is off by default and covers only this device\'s names
   const nets = {lo: [{family: 'IPv4', address: '127.0.0.1'}], wlan0: [{family: 'IPv4', address: '192.168.50.9'}, {family: 'IPv6', address: 'fe80::1'}]};
   assert.deepEqual(hostNames(false, nets, 'Pi'), ['127.0.0.1', 'localhost']);
   assert.deepEqual(hostNames(true, nets, 'Pi.local'), ['localhost', '127.0.0.1', '192.168.50.9', 'pi', 'pi.local']);
-  await serve(coreWith([]), undefined, async (get, port) => {
+  await serve([], undefined, async (get, port) => {
     assert.equal((await get('/now', {host: `Pi.local:${port}`})).status, 200);
     assert.equal((await get('/now', {host: `evil.example:${port}`})).status, 403);
   }, () => hostNames(true, nets, 'pi'));
@@ -120,43 +131,4 @@ test('a lone composer is recognised; performers and pop artists are not', () => 
   assert.equal(composerOnly({...concerto, artists: 'Violinist / Ludwig van Beethoven'}), false);
   assert.equal(composerOnly({artists: 'Singer Name', album: 'Album', track: 'Song: Part 1'}), false);
   assert.equal(composerOnly({artists: '', album: 'Beethoven: X', track: ''}), false);
-});
-
-function albumCore(albums) {
-  const calls = []; let items = [];
-  return {calls, services: {RoonApiBrowse: {
-    browse(o, cb) {
-      calls.push(o);
-      items = o.input ? [{title: 'Albums', hint: 'list', item_key: 'c'}] : albums.map(([title, subtitle], i) => ({title, subtitle, hint: 'list', item_key: 'a' + i}));
-      cb(false, {action: 'list', list: {title: 'x', count: items.length}});
-    },
-    load: (o, cb) => cb(false, {items})
-  }}};
-}
-
-test('performers come from the only album with the same title', async () => {
-  const core = albumCore([['Beethoven: Violin Concerto', '[[1|Example Violinist]], [[2|Ludwig van Beethoven]], [[3|Example Orchestra]]'], ['Other', 'Someone']]);
-  assert.equal(await albumPerformers(core, concerto), 'Example Violinist / Example Orchestra');
-  assert.deepEqual(core.calls.map(c => c.item_key), [undefined, 'c']); // no album or action is opened
-  assert.equal(core.calls.some(c => 'zone_or_output_id' in c), false);
-  const same = ['Beethoven: Violin Concerto', 'A'];
-  assert.equal(await albumPerformers(albumCore([same, same]), concerto), '');
-  assert.equal(await albumPerformers(albumCore([[same[0], 'Ludwig van Beethoven']]), concerto), '');
-});
-
-test('each album is searched once and only when performers are missing', async () => {
-  let searches = 0;
-  const find = performerCache(async () => { searches++; return 'Example Violinist'; });
-  assert.equal(find({}, concerto), '');
-  await new Promise(setImmediate);
-  assert.equal(find({}, concerto), 'Example Violinist');
-  assert.equal(find({}, {artists: 'Singer', album: 'Album', track: 'Song'}), '');
-  assert.equal(searches, 1);
-});
-
-test('several open pages share one request to Roon', async () => {
-  let requests = 0;
-  const core = {services: {RoonApiTransport: {get_zones: cb => { requests++; cb(false, {zones: []}); }}}};
-  await serve(core, undefined, async get => { await Promise.all([get('/now'), get('/now'), get('/now')]); });
-  assert.equal(requests, 1);
 });

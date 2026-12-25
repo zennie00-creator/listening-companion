@@ -1,12 +1,12 @@
 'use strict';
 
 // Shows what Roon is playing on a small page: for this computer only, or for the home network with --lan.
-// Read-only: get_zones, plus an album search when Roon shows a composer without performers.
+// Read-only and quiet: one subscribe_zones request per connection. Roon then reports changes; this program never
+// polls, searches or retries a request, so a slow Roon Server gets no extra work.
 const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const { parseArgs } = require('node:util');
-const { openSession, openable, ALBUM_LABEL } = require('./probe');
 const path = require('node:path');
 
 const PORT = 8765;
@@ -36,43 +36,21 @@ function composerOnly(row) {
   return [row.album, row.track].some(title => title.includes(':') && words(title.split(':')[0]).includes(surname));
 }
 
-// Names shown on the one album with this exact title. Several such albums, or none, give ''.
-async function albumPerformers(core, row) {
-  const session = openSession(core, 'search');
-  const found = await session.go({input: row.album, pop_all: true});
-  const category = (found.items || []).find(item => openable(item) && ALBUM_LABEL.test(item.title));
-  if (!category) return '';
-  const albums = (await session.go({item_key: category.item_key})).items || [];
-  const same = albums.filter(item => words(item.title).join(' ') === words(row.album).join(' '));
-  if (same.length !== 1) return '';
-  const composer = words(row.artists).join(' ');
-  return clean(same[0].subtitle).split(/\s*[\/,;&]\s*/).filter(name => name && words(name).join(' ') !== composer).join(' / ');
-}
-
-// Looks each album up once, in the background, so the page never waits for a search.
-function performerCache(lookup = albumPerformers) {
-  const known = new Map();
-  return (core, row) => {
-    if (!row.album || !composerOnly(row)) return '';
-    const key = JSON.stringify([row.album, row.artists]);
-    if (!known.has(key)) {
-      if (known.size >= 100) known.clear();
-      known.set(key, '');
-      lookup(core, row).then(names => known.set(key, names),
-        () => setTimeout(() => known.delete(key), 60000).unref());
-    }
-    return known.get(key);
-  };
-}
-
-function getZones(core) {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('get_zones timed out')), 5000);
-    core.services.RoonApiTransport.get_zones((error, body) => {
-      clearTimeout(timer);
-      if (error) reject(new Error(String(error))); else resolve(body.zones);
-    });
+// Keeps the zones that Roon reports. zones() is null until Roon has answered.
+function watchZones(core) {
+  let zones = null;
+  core.services.RoonApiTransport.subscribe_zones((response, body) => {
+    if (response === 'Subscribed') zones = new Map(body.zones.map(zone => [zone.zone_id, zone]));
+    else if (response === 'Changed' && zones) {
+      for (const id of body.zones_removed || []) zones.delete(id);
+      for (const zone of [...(body.zones_added || []), ...(body.zones_changed || [])]) zones.set(zone.zone_id, zone);
+      for (const {zone_id: id, seek_position: position} of body.zones_seek_changed || []) {
+        const playing = zones.get(id)?.now_playing;
+        if (playing) playing.seek_position = position;
+      }
+    } else zones = null;
   });
+  return {zones: () => zones && [...zones.values()]};
 }
 
 const PAGE = `<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
@@ -107,12 +85,12 @@ async function refresh() {
   try {
     const data = await (await fetch('/now')).json();
     status.textContent = data.message;
-    const key = JSON.stringify(data.zones.map(z => [z.zone, z.state === 'paused', z.track, z.artists, z.album, z.performers, z.composerOnly]));
+    const key = JSON.stringify(data.zones.map(z => [z.zone, z.state === 'paused', z.track, z.artists, z.album, z.composerOnly]));
     if (key !== shown) {
       shown = key;
       const open = box.querySelector('details')?.open;
       const cards = data.zones.map(z => {
-        const text = [z.album, [z.artists, z.performers].filter(Boolean).join(' / '), z.track].filter(Boolean).join('\\n');
+        const text = [z.album, z.artists, z.track].filter(Boolean).join('\\n');
         const card = el('article', ''), copy = el('button', '감상 기록용으로 복사');
         copy.onclick = async () => {
           try {
@@ -122,8 +100,7 @@ async function refresh() {
           setTimeout(() => { copy.textContent = '감상 기록용으로 복사'; }, 3000);
         };
         card.append(el('p', '', 'meta'), el('h2', z.track || '제목 표시 없음'), el('p', z.artists), el('p', z.album));
-        if (z.performers) card.append(el('p', '앨범 검색에서 찾은 연주자: ' + z.performers));
-        else if (z.composerOnly) card.append(el('p', 'Roon이 작곡가만 표시했습니다. 연주자는 감상에 직접 적어 주세요.', 'meta'));
+        if (z.composerOnly) card.append(el('p', 'Roon이 작곡가만 표시했습니다. 연주자는 감상에 직접 적어 주세요.', 'meta'));
         if (data.app) {
           const link = el('a', '감상 쓰기'), url = new URL(data.app);
           url.searchParams.set('now', text); link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer';
@@ -166,14 +143,9 @@ function hostNames(lan, interfaces = os.networkInterfaces(), name = os.hostname(
   return ['localhost', ...own, short, short + '.local'];
 }
 
-function createServer(currentCore, wanted, app = null, names = () => hostNames(false), performers = performerCache()) {
-  // Several open pages share one request to Roon.
-  let recent = null;
-  const zonesOf = core => {
-    if (!recent || recent.core !== core || Date.now() - recent.at > 2000) recent = {core, at: Date.now(), zones: getZones(core)};
-    return recent.zones;
-  };
-  return http.createServer(async (req, res) => {
+// currentZones() returns null while there is no answer from Roon.
+function createServer(currentZones, wanted, app = null, names = () => hostNames(false)) {
+  return http.createServer((req, res) => {
     const send = (code, type, body) => {
       res.writeHead(code, {'Content-Type': type + '; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
         'Cross-Origin-Resource-Policy': 'same-origin', 'Referrer-Policy': 'no-referrer',
@@ -187,16 +159,11 @@ function createServer(currentCore, wanted, app = null, names = () => hostNames(f
     if (Object.hasOwn(FILES, req.url)) return send(200, ...FILES[req.url]);
     if (req.url !== '/now') return send(404, 'text/plain', 'Not found');
     const reply = (message, zones = []) => send(200, 'application/json', JSON.stringify({message, zones, app}));
-    const core = currentCore();
-    if (!core) return reply('Roon을 찾고 있습니다. 처음이라면 Roon 설정 → Extensions에서 승인하세요.');
-    try {
-      const all = await zonesOf(core);
-      if (wanted && !all.some(z => [z.display_name, z.zone_id].includes(wanted))) return reply('지정한 구역을 찾지 못했습니다. 구역 이름을 확인하세요.');
-      const zones = view(all, wanted).map(row => ({...row, composerOnly: composerOnly(row), performers: performers(core, row)}));
-      reply(zones.length ? 'Roon에 연결되어 있습니다.' : '지금 재생 중인 곡이 없습니다.', zones);
-    } catch {
-      reply('Roon이 응답하지 않습니다. 잠시 후 다시 확인합니다.');
-    }
+    const all = currentZones();
+    if (!all) return reply('Roon을 찾고 있습니다. 처음이라면 Roon 설정 → Extensions에서 승인하세요.');
+    if (wanted && !all.some(z => [z.display_name, z.zone_id].includes(wanted))) return reply('지정한 구역을 찾지 못했습니다. 구역 이름을 확인하세요.');
+    const zones = view(all, wanted).map(row => ({...row, composerOnly: composerOnly(row)}));
+    return reply(zones.length ? 'Roon에 연결되어 있습니다.' : '지금 재생 중인 곡이 없습니다.', zones);
   });
 }
 
@@ -265,21 +232,21 @@ function meter(read = () => ({time: process.hrtime.bigint(), cpu: process.cpuUsa
 function main() {
   const options = parse(process.argv.slice(2));
   const Roon = require('node-roon-api');
-  const Browse = require('node-roon-api-browse');
   const Transport = require('node-roon-api-transport');
   const state = stateFile();
-  let core = null;
-  const server = createServer(() => core, options.zone, options.app, () => hostNames(options.lan));
+  let core = null, watch = null;
+  const log = text => console.error(new Date().toLocaleTimeString('ko-KR', {hour12: false}) + ' ' + text);
+  const server = createServer(() => watch && watch.zones(), options.zone, options.app, () => hostNames(options.lan));
   server.on('error', error => { console.error(error.code === 'EADDRINUSE' ? `이미 실행 중입니다: http://localhost:${PORT}` : error.message); process.exit(1); });
   server.listen(PORT, options.lan ? '0.0.0.0' : '127.0.0.1', () => {
     const roon = new Roon({
       extension_id: 'org.listeningcompanion.now-playing', display_name: 'Listening Companion Now Playing',
-      display_version: '0.2.0', publisher: 'Listening Companion', email: '', log_level: 'none',
+      display_version: '0.3.0', publisher: 'Listening Companion', email: '', log_level: 'none',
       get_persisted_state: state.load, set_persisted_state: state.save,
-      core_paired: paired => { core = paired; }, core_unpaired: () => { core = null; },
+      core_paired: paired => { core = paired; watch = watchZones(paired); log('Roon에 연결됨'); }, core_unpaired: () => { core = watch = null; log('Roon 연결이 끊김'); },
       moo_onerror: connection => forgetFailed(roon, connection)
     });
-    roon.init_services({required_services: [Transport, Browse]});
+    roon.init_services({required_services: [Transport]});
     if (options.server) stayConnected(roon, options.server); else roon.start_discovery();
     const names = options.lan ? hostNames(true).filter(name => !['localhost', '127.0.0.1'].includes(name)) : ['localhost'];
     if (options.stats) {
@@ -290,7 +257,7 @@ function main() {
   });
 }
 
-module.exports = {view, composerOnly, albumPerformers, performerCache, createServer, stateFile, parse, hostNames, stayConnected, forgetFailed, meter};
+module.exports = {view, composerOnly, watchZones, createServer, stateFile, parse, hostNames, stayConnected, forgetFailed, meter};
 if (require.main === module) {
   try { main(); } catch (error) { console.error(error.message); process.exitCode = 1; }
 }

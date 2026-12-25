@@ -24,7 +24,7 @@ async function request(service, method, ...args) {
     });
   } finally {
     clearTimeout(timer);
-    if (require.main === module) console.error(method, Math.round(performance.now() - start), 'ms');
+    console.error(method, Math.round(performance.now() - start), 'ms');
   }
 }
 
@@ -205,7 +205,7 @@ function main() {
   roon.start_discovery();
 }
 
-module.exports = {inspect, parse, openSession, openable, ALBUM_LABEL};
+module.exports = {inspect, parse};
 if (require.main === module) {
   try { main(); } catch (error) { console.error(error.message); process.exitCode = 1; }
 }
