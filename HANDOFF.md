@@ -13,7 +13,9 @@
 
 병합 순서는 후속 PR → PR #19 → main, PR #18 → main입니다. PR #18과는 겹치는 파일이 없어 순서가 바뀌어도 됩니다. 병합과 배포에는 Jay의 승인이 필요합니다.
 
-`claude/wide-discovery`는 PR #20 위에 쌓은 draft입니다. 아래 "넓은 추천 확대"만 추가하며 PR #20 다음에 병합합니다.
+PR #22(claude/project-thread-332cq7, PR #18 위)는 지금 재생 중인 곡을 감상 기록으로 가져오는 draft입니다. 합성 데이터와 로컬 앱으로만 확인했고 실제 Roon 시험은 남아 있습니다. PR #21(8027dc2)과 PR #22(b0a6b57)를 임시로 합쳐 충돌 없이 Python 132건(PostgreSQL 10건 건너뜀), Node 23건, Roon Python 3건이 통과했습니다.
+
+PR #21(`claude/wide-discovery`)은 PR #20 위에 쌓은 draft입니다. 아래 "넓은 추천 확대"만 추가하며 PR #20 다음에 병합합니다.
 
 ## 추천 엔진 구조
 
