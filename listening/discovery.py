@@ -17,7 +17,7 @@ from .query import catalogue_english, composers_in
 from .requested import (asks_period, claims_session, named_work, only_names_work, recorded_span, requested_count, requested_years, supported_reason, undated_lead,
                         without_count, year_fits)
 from .store import now
-from .verify import another_composer, asked_performers, asked_work, asked_works, check_work, composers_named, credited, names_nothing, title_of
+from .verify import another_composer, asked_performers, asked_work, asked_works, check_work, composers_named, credited, excluded_names, names_nothing, title_of
 
 # Shown under headings of their own, never counted as recommendations.
 APART = ('session', 'condition', 'alternative', 'unsure', 'reference')
@@ -119,6 +119,24 @@ def lead_identity(search):
                 works=work_keys(composer, aliases or [search.get('albumTitle') or search['term']]))
 
 
+def _one_title(plan):
+    """(composer, aliases) when several performers are proposed for one work known by a title, not a number."""
+    leads = [lead_identity(catalogue_lead(s)) for s in plan['searches']]
+    if plan.get('scope') != 'work_comparison' or len({music.normalize(s['artist']) for s in plan['searches']}) < 2 or not leads[0]['composer']:
+        return None
+    first, aliases = leads[0], leads[0]['aliases']
+    titles = [alias for alias in aliases if not re.search(r'\d', alias)]
+    same = all(composer_key(lead['composer']) == composer_key(first['composer']) and lead['works'] & first['works'] for lead in leads)
+    if not same or not titles or any(re.search(r'\bno\W*\d', alias, re.I) for alias in aliases):
+        return None
+    return first['composer'], titles + [alias for alias in aliases if alias not in titles]
+
+
+def _composers(album):
+    """Whose music the matched track is, or else the whole album."""
+    return composers_named(album.get('matchedTrack')) or composers_named(str(album.get('verifiedComposer') or '')) or composers_named(album.get('title'))
+
+
 def verify_lead(search, lead, broad, audio, guide):
     """Ask the catalogues about one lead. Return only releases whose text matches it."""
     def live_catalogue(query, provider):
@@ -130,8 +148,10 @@ def verify_lead(search, lead, broad, audio, guide):
     origin = 'live'
     if 'editorialReference' in search and not broad:
         found, origin = [search['editorialReference']], 'reference'
-    elif 'named' in search:
+    elif search.get('named'):
         found = music.catalogue_recordings(*search['named'])
+    elif 'titled' in search:
+        found = music.titled_recordings(*search['titled'])
     elif 'group' in search:
         found = group_albums(search['group'], artist)
     elif 'recording' in search:
@@ -329,6 +349,8 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
         if not composers_named(reading):
             named = set(music.catalogue_words(catalogue_english(reading) or reading)[-1:])
     period = bool(requested_years(request['direction'])) or asks_period(request['direction'])
+    titled = None if work or several or broad or named or requested_years(request['direction']) or claims_session(request['direction']) else _one_title(plan)
+    open_work = open_work or bool(titled)
     count = requested_count(request['direction'])
     limit = min(count or music.WIDE, music.WIDE) if count or broad or open_work else TARGET
     normal = min(NORMAL, limit)
@@ -337,6 +359,7 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
     wanted_years = requested_years(request['direction'])
     dated_request = bool(wanted_years) or claims_session(request['direction'])
     searched, refused = set(), []
+    barred = excluded_names(request['direction'])
 
     def sift(found, original, lead, search):
         """Compare each album with the request itself. Doubtful ones wait in 'aside'; wrong ones are dropped."""
@@ -349,7 +372,7 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
                 holds = 'other'
             group = ensemble_verdict(album, ensemble, original.get('reason')) if ensemble else 'match'
             text = f"{album.get('title')} {album.get('matchedTrack') or ''}"
-            fault = ('altered or reduced version' if orchestral and (music.REDUCED.search(text) or music.two_players(album)) else 'another work' if holds == 'other' else 'another performer' if wanted and not credited(album, wanted)
+            fault = ('excluded by the request' if credited(album, barred[1]) or _composers(album) and _composers(album) <= barred[0] else 'altered or reduced version' if orchestral and (music.REDUCED.search(text) or music.two_players(album)) else 'another work' if holds == 'other' else 'another performer' if wanted and not credited(album, wanted)
                      else 'other ensemble' if group == 'mismatch' else '')
             if fault:
                 shortage.append(fault)
@@ -508,11 +531,12 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
     elif wants_more and not guide and not any('named' in s for s in plan['searches']):
         shortage.append('supplemental plan skipped')
         music.discovery_event('supplemental plan skipped', reason='no time or lookups left')
-    if work and not wanted_years and (not accepted or open_work and len(accepted) < limit) and not any('named' in s for s in plan['searches']):
+    if (work or titled) and not wanted_years and (not accepted or open_work and len(accepted) < limit) and not any('named' in s for s in plan['searches']):
         # Too few of the proposed performers could be verified; the catalogue may list more recordings of the work.
         from_plan = len(accepted)
-        music.discovery_event('named work looked up', work=' '.join(work))
-        resolve_twice([dict(term=' '.join(work), artist='', reason='', basisIds=[], named=work)])
+        music.discovery_event('named work looked up', work=' '.join(work or (titled[0], titled[1][0])))
+        resolve_twice([dict(term=' '.join(work), artist='', reason='', basisIds=[], named=work) if work else
+                       dict(term=f'{titled[0]} {titled[1][0]}', artist='', reason='', basisIds=[], named=None, titled=titled)])
         if accepted and not from_plan:
             broad, plan = False, dict(plan, scope='work_comparison', summary='AI가 제안한 음반을 확인하지 못해 같은 작품의 녹음을 카탈로그에서 직접 찾았습니다. '
                                       '요청에 적은 연주자나 다른 조건과 맞는지는 확인하지 않았습니다.')

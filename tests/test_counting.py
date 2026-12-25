@@ -6,6 +6,7 @@ from listening import music
 from listening.discovery import album_counts
 from listening.explanation import GENERAL, explain, listening_spot
 from listening.requested import asks_period, year_fits
+from listening.verify import excluded_names
 from tests.test_engine import SOUND, album, run, search
 
 
@@ -83,3 +84,30 @@ class CueTests(unittest.TestCase):
                     listen='1악장 첫머리의 독주 트럼펫을 들어보세요.')
         result, _ = run([lead], 'discovery', '대편성 관현악 추천', {'Conductor': [dict(self.row, insteadOf='Conductor')]})
         self.assertEqual([('', lead['listen'])], [(a['reason'], a['listen']) for a in result['albums']])
+
+
+class ConditionTests(unittest.TestCase):
+    def test_excluded_names(self):
+        for direction, names in (('브람스나 슈베르트 말고 덜 알려진 삼중주', ({'Brahms', 'Schubert'}, set())), ('카라얀은 제외하고 베토벤 교향곡 5번', (set(), {'karajan'})),
+                                 ('말러처럼 큰 관현악, 말러는 말고', ({'Mahler'}, set())), ('브람스와 말러의 교향곡', (set(), set())), ('말러 5번 말고 6번', (set(), set()))):
+            self.assertEqual(names, excluded_names(direction), direction)
+
+    def test_an_excluded_composer_is_not_shown(self):
+        rows = {'A': [album(1, 'Mahler: Symphony No. 6', 'A & Orchestra', 'Mahler: Symphony No. 6: I')],
+                'B': [album(2, 'Strauss: Don Juan', 'B & Orchestra', 'Don Juan')]}
+        result, _ = run([search('A', 'x', composer='Mahler', workAliases=['Symphony No. 6']), search('B', 'y', composer='Strauss', workAliases=['Don Juan'])],
+                        'discovery', '말러처럼 큰 관현악, 말러는 말고', rows)
+        self.assertEqual(['itunes-us-2'], [a['id'] for a in result['albums'] if a['catalogueOrigin'] == 'live'])
+
+    def test_a_work_without_a_number_is_filled_with_other_performances(self):
+        conductors = ['Alba Orr', 'Bela Nagy', 'Carlo Rossi', 'Dina Falk', 'Emil Sund', 'Fumio Abe', 'Greta Holm']
+        songs = [dict(kind='song', trackName='La mer, L. 109: I. De l’aube à midi', artistName=f'{name} & {name.split()[1]} Symphony', collectionName='Debussy: La mer',
+                      collectionId=n, collectionViewUrl=f'https://music.apple.com/us/album/{n}', collectionArtistName=f'{name} & {name.split()[1]} Symphony')
+                 for n, name in enumerate(conductors, 1)]
+        with patch.object(music, 'apple_search', return_value=songs), patch.object(music, 'collection_metadata', side_effect=lambda rows: list(rows.values())):
+            found = music.titled_recordings('Debussy', ['La mer'])
+        self.assertEqual(7, len(found))
+        leads = [search(name, 'x', composer='Debussy', workAliases=['La mer']) for name in ('Alba Orr', 'Nobody Here')]
+        with patch.object(music, 'titled_recordings', return_value=found):
+            result, _ = run(leads, 'work_comparison', '드뷔시 바다의 여러 연주를 비교하고 싶어요', {'Alba Orr': found[:1]})
+        self.assertEqual(7, result['diagnostics']['confirmed'])

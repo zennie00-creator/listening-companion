@@ -620,6 +620,27 @@ def catalogue_recordings(composer, title):
     return collection_metadata(albums) if albums else []
 
 
+def titled_recordings(composer, aliases):
+    """catalogue_recordings for a work without a number, such as La mer: one release for each set of performers."""
+    albums, credits = {}, set()
+    alone = re.search(r'sonat|suite|variation|[eé]tude|prelude|nocturne|partita|ballade|well-tempered|lied|song', ' '.join(aliases), re.I)
+    for row in apple_search(f'{composer} {aliases[0]}', 'song', 200):
+        credit, names = performer_key(row.get('artistName') or ''), f"{row.get('trackName')} {row.get('collectionName')}"
+        alias = names_track(row, composer, aliases)
+        if (not alias or not credit or credit in credits or not names_composer(row.get('collectionName') or '', composer)
+                or not _one_composer(row, composer, aliases) or REDUCED.search(names) or SAMPLER.search(row['collectionName']) or PSEUDONYMS.search(row['artistName'])
+                or not (alone or _ENSEMBLE.search(row['artistName']) or re.search(r'[&,]', row['artistName']))
+                or composer_credit(row['artistName'], row['artistName'], composer)):
+            continue
+        album = _track_album(row, composer, alias)
+        if album and album['id'] not in albums:
+            credits.add(credit)
+            albums[album['id']] = album
+        if len(albums) == 2 * WIDE:
+            break
+    return collection_metadata(albums) if albums else []
+
+
 _BRAINZ_LOCK, _brainz_last = threading.Lock(), 0.0
 
 

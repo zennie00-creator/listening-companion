@@ -185,6 +185,22 @@ def asked_performers(direction):
     return found
 
 
+def excluded_names(direction):
+    """(composers, performers) that the request rules out: '브람스나 슈베르트 말고', '카라얀은 제외하고', 'except Mahler'."""
+    text = _plain(direction)
+    marks = [(start, end, 0, name) for start, end, name in _mentions(text)]
+    marks += [(*m.span(), 1, latin) for latin, korean in _PERFORMERS.items() for m in re.finditer(rf'\b{latin}\b|(?<![가-힣])(?:{korean})', text, re.I)]
+    found, following = (set(), set()), None
+    for start, end, kind, name in sorted(marks, reverse=True):
+        out = (re.match(r'\s*(?:의|은|는|을|를)?\s*(?:(?:음악|작품|곡|연주|녹음|음반)\S?\s*)?(?:말고|제외|빼고|아닌)', text[end:])
+               or re.search(r'\b(?:except|excluding|without|not|no)\s+$', text[:start], re.I)
+               or following and re.fullmatch(r'\s*(?:이?나|와|과|하고|랑|,|or|and)\s*', text[end:following]))
+        following = start if out else None
+        if out:
+            found[kind].add(name)
+    return found
+
+
 def credited(album, surnames):
     """One of these performers is in the album's credits."""
     credits = _plain(f"{album.get('artists') or ''} {album.get('matchedArtists') or ''}")
