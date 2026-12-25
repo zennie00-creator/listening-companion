@@ -173,9 +173,17 @@ class ScreenTests(unittest.TestCase):
 
     def test_a_request_for_one_performer_is_not_filled_with_others(self):
         self.songs = [self.song(1, 'Yuja Wang & Los Angeles Philharmonic'), self.song(2, 'Vladimir Ashkenazy & London Symphony')]
-        plan = dict(summary='', scope='artist_focus', searches=[dict(term='Rachmaninoff Piano Concerto No. 2', artist='Vladimir Ashkenazy', reason='', basisIds=[])])
-        self.discover(OLD, '아쉬케나지의 라흐마니노프 피아노 협주곡 2번', plan, dict(searches=[], clarification='x'))
-        self.assertEqual(1, len(self.result['albums']))
+        lead = dict(term='Rachmaninoff Piano Concerto No. 2', artist='Vladimir Ashkenazy', reason='', basisIds=[])
+        for scope, leads in (('artist_focus', [lead]), ('work_comparison', [lead, lead])):
+            plan = dict(summary='', scope=scope, searches=leads)
+            self.discover(OLD, '아쉬케나지의 라흐마니노프 피아노 협주곡 2번', plan, dict(searches=[], clarification='x'))
+            self.assertEqual(1, len(self.result['albums']), scope)
+
+    def test_a_remix_credited_to_the_composer_is_not_a_recording_of_the_work(self):
+        rows = [self.song(1, 'CJ MAR & Sergei Rachmaninoff'), self.song(2, 'Sergei Rachmaninoff & Philadelphia Orchestra')]
+        with patch('listening.music.apple_search', return_value=rows), \
+                patch('listening.music.collection_metadata', side_effect=lambda found: list(found.values())):
+            self.assertEqual(['itunes-us-2'], [a['id'] for a in music.catalogue_recordings('Rachmaninoff', 'Piano Concerto No. 2')])
 
     def test_both_failing_catalogues_are_named(self):
         def lookup(query, provider):

@@ -350,7 +350,9 @@ def catalogue_recordings(composer, title):
         if (row.get('kind') != 'song' or not contains_name(track, title) or not credit or credit in credits
                 or not names_composer(row.get('collectionName') or '', composer)
                 # An orchestral work by one player is an arrangement.
-                or not (re.search('Sonata|Quartet', title) or '|' in credit or ',' in row['artistName'])):
+                or not (re.search('Sonata|Quartet', title) or '|' in credit or ',' in row['artistName'])
+                # Remixes and sound libraries credit the composer in place of an orchestra.
+                or (names_composer(row['artistName'], composer) and not re.search(r'orch|phil|symphon|sinfoni|kapelle', row['artistName'], re.I))):
             continue
         album = apple_collection(row)
         if album and album['id'] not in albums:

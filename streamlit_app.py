@@ -323,7 +323,9 @@ def _find_recommendations(store, notes, api_key, model, request, more):
         except MusicError as error:
             errors.append(str(error))
     proposed = len(albums)
-    if work and not named and not wanted_years and (not albums or len(albums) < 3 and plan.get('scope') not in ('exact_album', 'artist_focus')):
+    one_performer = len(plan['searches']) > 1 and len({normalize(s['artist']) for s in plan['searches']}) == 1
+    open_choice = plan.get('scope') not in ('exact_album', 'artist_focus') and not one_performer
+    if work and not named and not wanted_years and (not albums or len(albums) < 3 and open_choice):
         # Too few of the proposed performers could be verified; the catalogue may list more recordings of the work.
         discovery_event('named work looked up', work=' '.join(work))
         resolve(named_plan(work)['searches'])
