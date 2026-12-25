@@ -19,7 +19,7 @@ from listening.music import (MusicError, apple_albums, brainz_albums, manual_alb
                             discovery_budget, discovery_event)
 from listening.apple_badge import artwork, badge, linked_artwork, store_page
 from listening.verify import asked_work, check_work, title_of
-from listening.requested import ambiguous_work, named_work, recorded_span, shares_disc, work_choices
+from listening.requested import ambiguous_work, named_work, no_such_work, recorded_span, shares_disc, work_choices
 
 st.set_page_config(page_title='Listening Companion', page_icon='🎧', layout='wide')
 st.markdown('''<style>
@@ -166,6 +166,9 @@ def render_candidate(album, key, choose=True, asked=None):
                 st.write(album['sourceNote'])
                 for label, url in album['sources'].items():
                     st.link_button(label, url)
+            if 'insteadOf' in album:
+                st.caption((f"AI가 제안한 {album['insteadOf']}의 음반은 카탈로그에서 확인하지 못했습니다. " if album['insteadOf'] else 'AI가 곡만 고르고 연주자는 적지 않았습니다. ')
+                           + '같은 곡의 다른 연주를 대신 찾았습니다.')
             if album.get('listeningPoint'):
                 st.write(album['listeningPoint'])
             evidence = album.get('recordingEvidence')
@@ -190,6 +193,8 @@ def render_candidate(album, key, choose=True, asked=None):
                 st.write(('AI 청취 제안 · 음질 미검증 · ' if album.get('soundRequested') else 'AI 청취 제안 · ') + album['reason'])
                 if explanation.get('suggestion', {}).get('movement') == 'unconfirmed':
                     st.caption('제안에 나온 악장이 이 음반에 수록되어 있는지는 확인하지 않았습니다.')
+            elif album.get('direction') != 'group' and not album.get('listeningPoint') and not album.get('soundRequested') and not album.get('referenceOnly'):
+                st.caption('AI가 쓴 설명은 이 음반에 관한 것인지 확인되지 않아 뺐습니다.')
             elif album.get('soundRequested') and not album.get('listeningPoint'):
                 st.caption('구체적인 청취 지점은 아직 확인하지 못했습니다.')
             if choose and st.button('이 음반으로 감상 남기기', key='pick_' + key):
@@ -237,7 +242,7 @@ def _find_recommendations(store, notes, api_key, model, request, more, direction
     asked, request = request, dict(request, direction=direction or request['direction'])
     seen = previous.get('seen', []) if more else []
     round_index = previous.get('round', 0) + 1 if more else 0
-    question = ambiguous_work(request['direction'], request['genre'])
+    question = ambiguous_work(request['direction'], request['genre']) or no_such_work(request['direction'])
     if question:
         # Known cases are settled here, without a paid call.
         discovery_event('ambiguous work')

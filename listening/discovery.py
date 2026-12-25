@@ -8,9 +8,9 @@ import re
 from collections import Counter
 from . import music
 from .candidates import Candidate, local_group
-from .ensemble import ensemble_requested, ensemble_verdict
+from .ensemble import PIANO_GROUPS, ensemble_requested, ensemble_verdict
 from .experience import album_identity
-from .explanation import explain
+from .explanation import explain, unrated
 from .identity import catalogue_words, composer_key, edition_keys, performer_key, reference_work_keys, shared_edition, soloists, work_keys
 from .links import MusicError
 from .query import catalogue_english, composers_in
@@ -52,6 +52,8 @@ def catalogue_lead(search):
         lead['workAliases'] = list(dict.fromkeys(catalogue_english(a) or a for a in lead['workAliases']))
     elif 'editorialReference' not in lead and 'recording' not in lead:
         _numbered_work(lead)
+        if not lead.get('workAliases'):
+            _titled_work(lead)
     return lead
 
 
@@ -73,6 +75,33 @@ def _numbered_work(lead):
         lead.update(composer=composer, workAliases=[match[0]], term=f'{composer} {match[0]}')
     elif not named and not rest:
         lead.update(vague=True, reason='')
+
+
+# Composers whose name in front of a title marks a work: 'Elgar Enigma Variations', 'Richard Strauss: Ein Heldenleben'.
+_WRITERS = (r'Adams|Alfvén|Bach|Barber|Bartók|Bax|Beethoven|Berlioz|Bernstein|Bizet|Borodin|Brahms|Britten|Bruch|Bruckner|Chausson|Copland|Debussy|Delius|'
+            r'Dukas|Dutilleux|Dvořák|Elgar|Falla|Fauré|Florence Price|Franck|Gershwin|Glazunov|Glière|Grieg|Handel|Haydn|Hindemith|Holst|Honegger|Ives|Janáček|'
+            r'Kodály|Korngold|Liszt|Lutosławski|Lyadov|Mahler|Martin[uů]|Mendelssohn|Messiaen|Mozart|M[uo]ssorgsky|Mussorgsky|Myaskovsky|Nielsen|Orff|Poulenc|Prokofiev|Rachmanino(?:ff|v)|'
+            r'Ravel|Respighi|Rimsky-Korsakov|Roussel|Saint-Saëns|Satie|Schmitt|Schoenberg|Schubert|Schumann|Scriabin|Shostakovich|Sibelius|Smetana|'
+            r'Strauss|Stravinsky|Suk|Szymanowski|Takemitsu|Tchaikovsky|Vaughan Williams|Vivaldi|Wagner|Walton|Webern|Weill|Weinberg')
+
+
+def _titled_work(lead):
+    """Read the composer and the work out of the lead, so the work can be checked on a track and
+    looked up without its performer. A composer credited as the performer names no performer."""
+    title = _EDITION.sub('', lead.get('albumTitle') or lead['term'])
+    composer = lead.get('composer') or ''
+    named = re.match(rf"(?:[^\W\d_][\w.'’-]*\s+){{0,2}}?({_WRITERS})(?:\s*[:,–-]\s*|\s+)(.+)$", title, re.I)
+    credit = re.search(rf'(?:^|\s)({_WRITERS})$', lead['artist'], re.I)
+    if named:
+        composer, title = composer or named[1], named[2]
+    elif credit and not composer:
+        composer = lead['artist']
+    # A collection or a disc of several works is an album, not one work.
+    if not composer or re.search(r'\b(?:symphonies|concert(?:os|i)|serenades|sonatas|quartets|suites|dances|songs|works|nos\.?)\b|[&/;]', title, re.I) and not re.search(r'symphonic dances', title, re.I):
+        return
+    alias = re.sub(r'\s*["“„(].*', '', re.split(r',|\s+in\s+[A-G]\b|\s+op\b', title, maxsplit=1, flags=re.I)[0]).strip()
+    if re.search(r'[^\W\d_]{3}', alias):
+        lead.update(composer=composer, workAliases=[alias], term=f'{composer} {alias}')
 
 
 def _proposals(plan):
@@ -106,7 +135,9 @@ def verify_lead(search, lead, broad, audio, guide):
         found, origin = [search['recording']], 'reference'
     elif lead['aliases'] and broad:
         # Release credits for all chosen cards are fetched together afterwards.
-        found = list(music.work_tracks(search['term'], artist, lead['aliases'], lead['composer']).values())
+        found = list((music.open_work_tracks if lead['composer'] else music.work_tracks)(
+            search['term'], '' if composer_key(artist) == composer_key(lead['composer']) and not music.is_performer(artist) else artist,
+            lead['aliases'], lead['composer']).values())
     elif lead['aliases']:
         found = sorted(music.work_recordings(search['term'], artist, lead['aliases'], lead['composer']),
                        key=lambda a: a['id'] not in guide)
@@ -121,6 +152,14 @@ def verify_lead(search, lead, broad, audio, guide):
         verified.append(dict(album, catalogueOrigin='reference' if album.get('referenceOnly') else origin,
                              recordedYear=year, recordedBasis=basis))
     return verified
+
+
+def group_name(artist, ensemble):
+    """'Bill Evans' led a trio, so a plan that names only him still points to one."""
+    if re.search(ensemble[1], artist, re.I):
+        return artist
+    leader = next((name for name in PIANO_GROUPS if music.normalize(name) == music.normalize(artist)), None)
+    return f'{leader} Trio' if leader and ensemble[0] == 3 else ''
 
 
 def group_albums(ensemble, artist):
@@ -252,7 +291,7 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
              if not shared_edition(edition_keys(a), excluded_keys)}
     broad = not guide and music.broad_discovery(request['direction'], plan)
     audio = music.sound_requested(request['direction'], request['goals'])
-    orchestral = any(word in music.normalize(request['direction'] + ' ' + request['genre'])
+    orchestral = any(music.normalize(word) in music.normalize(request['direction'] + ' ' + request['genre'])
                      for word in ('관현악', '대편성', 'orchestra'))
     asked = asked_work(request['direction'])
     work = title_of(asked) if asked else None if guide else named_work(request['direction'])
@@ -281,7 +320,8 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
             if asked and holds == 'unknown' and names_nothing(album, asked):
                 holds = 'other'
             group = ensemble_verdict(album, ensemble, original.get('reason')) if ensemble else 'match'
-            fault = ('another work' if holds == 'other' else 'another performer' if wanted and not credited(album, wanted)
+            text = f"{album.get('title')} {album.get('matchedTrack') or ''}"
+            fault = ('altered or reduced version' if orchestral and music.REDUCED.search(text) else 'another work' if holds == 'other' else 'another performer' if wanted and not credited(album, wanted)
                      else 'other ensemble' if group == 'mismatch' else '')
             if fault:
                 shortage.append(fault)
@@ -413,7 +453,7 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
         """Plans often pair a real trio with an album title it never made. Look the group itself up."""
         if not (broad and ensemble) or len(accepted) >= normal:
             return
-        names = dict.fromkeys(s['artist'] for s in searches if re.search(ensemble[1], s['artist'], re.I))
+        names = dict.fromkeys(group_name(s['artist'], ensemble) for s in searches if group_name(s['artist'], ensemble))
         resolve_twice([dict(term=name, artist=name, reason='', basisIds=[], group=ensemble) for name in names])
 
     resolve_groups(plan['searches'])
@@ -462,6 +502,15 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
             shortage.append('release credits')
     albums, distinct = [], len(accepted)
     extra = [] if broad or open_work else possible_sessions(accepted, rejected)
+    if extra:
+        # Pressings of one recording have the same movement lengths. Only equal lengths say anything; others stay undecided.
+        lengths, kept = music.track_lengths([e['album'] for e in accepted + extra]), []
+        for entry in extra:
+            if any(music.same_lengths(lengths.get(entry['album']['id'], ()), lengths.get(other['album']['id'], ())) for other in accepted + kept):
+                music.discovery_event('same movement lengths', id=album_identity(entry['album']['id']))
+            else:
+                kept.append(entry)
+        extra = kept
     # Doubtful albums pass the same checks against repeats, but never take a confirmed place.
     unsure = []
     for entry in aside:
@@ -474,7 +523,7 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
         if distinct <= index < distinct + len(extra):
             entry = dict(entry, album=dict(entry['album'], sessionUnconfirmed=True))
         album = dict(entry['album'] | guide.get(entry['album']['id'], {}), basisIds=entry['search']['basisIds'])
-        card = explain(album, supported_reason(entry['search']['reason'], album), audio, orchestral)
+        card = explain(album, '' if 'insteadOf' in album else supported_reason(entry['search']['reason'], album), audio, orchestral)
         if index >= distinct:
             card['direction'] = 'session' if index < distinct + len(extra) else 'unsure'
         elif 'group' in entry['search']:
@@ -521,7 +570,7 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
     albums = [a for a in albums if a not in doubtful][:limit]
     confirmed = len(albums)
     albums += doubtful
-    plan = dict(plan, summary=without_count(plan.get('summary')) or (f'카탈로그에서 확인한 음반 {confirmed}장입니다.' if confirmed else '요청에 맞는 음반을 찾아봤습니다.'))
+    plan = dict(plan, summary=unrated(without_count(plan.get('summary'))) or (f'카탈로그에서 확인한 음반 {confirmed}장입니다.' if confirmed else '요청에 맞는 음반을 찾아봤습니다.'))
     for album in albums:
         if dated_request and not album.get('recordedYear'):
             album['sessionAsked'] = True

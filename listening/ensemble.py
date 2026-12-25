@@ -21,7 +21,9 @@ _SOLO = {'keith jarrett': ('koln concert', 'facing you', 'melody at night', 'sun
 
 # 'X Trio' does not say that there is a piano in it. These groups have one; other leaders,
 # guitarists for example, do not. A group in neither list stays 'unknown' for a piano trio.
-_PIANO_GROUPS = (
+# Piano trios whose name does not say so.
+_NAMED_TRIOS = ('The Bad Plus', 'GoGo Penguin', 'The Three Sounds', 'Phronesis', 'e.s.t.')
+PIANO_GROUPS = (
     'Aaron Diehl', 'Aaron Parks', 'Ahmad Jamal', 'Barry Harris', 'Beegie Adair', 'Bill Evans', 'Bobby Timmons', 'Bobo Stenson', 'Brad Mehldau',
     'Bud Powell', 'Cedar Walton', 'Chick Corea', 'Christian Sands', 'Cyrus Chestnut', 'Duke Ellington', 'Enrico Pieranunzi', 'Erroll Garner',
     'Esbjörn Svensson', 'Fred Hersch', 'Gene Harris', 'Geri Allen', 'Hampton Hawes', 'Hank Jones', 'Helge Lien', 'Herbie Hancock', 'Hiromi', 'Horace Parlan',
@@ -50,10 +52,12 @@ def ensemble_verdict(album, ensemble, reason=''):
     text = f'{credits} {title}'
     if piano and re.search(rf'{_LEAD}(?:{pattern})', text, re.I) and not re.search(rf'(?:피아노|piano)\s*(?:{pattern})', text, re.I):
         return 'mismatch'
-    if piano and any(normalize(group) in name for group in _OTHER_GROUPS) and not any(normalize(group) in name for group in _PIANO_GROUPS):
+    if piano and any(normalize(group) in name for group in _OTHER_GROUPS) and not any(normalize(group) in name for group in PIANO_GROUPS):
         return 'mismatch'
+    if size == 3 and normalize(album.get('artists') or '') in map(normalize, _NAMED_TRIOS):
+        return 'match'
     holds = _size(album, ensemble, credits, title, reason)
-    if holds == 'match' and piano and not (re.search(rf'(?:피아노|piano)\s*(?:{pattern})', text, re.I) or any(normalize(group) in name for group in _PIANO_GROUPS)):
+    if holds == 'match' and piano and not (re.search(rf'(?:피아노|piano)\s*(?:{pattern})', text, re.I) or any(normalize(group) in name for group in PIANO_GROUPS)):
         return 'unknown'
     return holds
 
@@ -63,6 +67,8 @@ def _size(album, ensemble, credits, title, reason):
     # The credit says who plays; a title can also name a tune.
     if re.search(pattern, credits, re.I) or len(performer_parts(album.get('artists'))) == size and not re.search(_OTHER, credits, re.I):
         return 'match'
+    if size == 3 and re.fullmatch(r"[^,&;/]+(?:&| and )[^,&;/]+", album.get('artists') or ''):
+        return 'mismatch'  # Two names and no group: a duo, such as Tony Bennett & Bill Evans.
     others = '|'.join([_OTHER] + [other for number, other in _SIZES if number != size])
     if re.search(others, credits, re.I):
         return 'mismatch'

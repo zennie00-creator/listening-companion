@@ -29,11 +29,13 @@ def entry(row, artist='Conductor', composer='Beethoven', aliases=('Symphony No. 
     return dict(album=row, lead=lead, search=search(artist, 'x'))
 
 
-def run(searches, scope, direction='비교', found=None, notes=(), include_heard=True, remaining=15, metadata=None, local=None):
+def run(searches, scope, direction='비교', found=None, notes=(), include_heard=True, remaining=15, metadata=None, local=None, lengths=None):
     request = dict(direction=direction, genre='클래식', goals=[], include_heard=include_heard)
     with music.discovery_budget() as trace, patch.object(music, 'remaining_discovery_time', return_value=remaining), \
             patch.object(music, 'work_recordings', side_effect=lambda term, artist, *_: found.get(artist, [])), \
             patch.object(music, 'work_tracks', side_effect=lambda term, artist, *_: {a['id']: a for a in found.get(artist, [])}), \
+            patch.object(music, 'open_work_tracks', side_effect=lambda term, artist, *_: {a['id']: a for a in found.get(artist, [])}), \
+            patch.object(music, 'apple_search', return_value=[]), patch.object(music, 'track_lengths', return_value=lengths or {}), \
             patch.object(music, 'collection_metadata', side_effect=metadata or (lambda rows: list(rows.values()))), \
             patch.object(music, 'discover_album', side_effect=lambda title, artist, *_: found.get(artist, [])), \
             patch.object(music, 'release_track', return_value={}):
@@ -209,7 +211,7 @@ class WideDiscoveryTests(unittest.TestCase):
 
     def test_release_credits_are_fetched_once_and_recheck_repeats(self):
         names = ['Alpha', 'Beta', 'Gamma']
-        leads = [search(n, n, composer=n, workAliases=['Symphony No. 1'], direction='close') for n in names]
+        leads = [search(n, n, composer=n + 'sky', workAliases=['Symphony No. 1'], direction='close') for n in names]
         found = {n: [album(i, n, n, 'Symphony No. 1', verifiedWork=n)] for i, n in enumerate(names, 1)}
         calls = []
 

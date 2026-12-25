@@ -7,8 +7,17 @@ from . import music
 from .query import composers_in, performers_in
 
 _VERDICT = re.compile(r'최고|탁월|우수|뛰어난|극찬|훌륭|명확하게\s*들리|잘\s*들리|\b(?:best|excellent|superb|outstanding)\b', re.I)
-_SOUND = re.compile(r'음질|녹음|음향|사운드|마스터|잔향|해상도|\b(?:recording|sound|mastering)\b', re.I)
+_SOUND = re.compile(r'음질|녹음|음향|사운드|마스터|잔향|해상도|선명도|합성|\b(?:recording|sound|mastering)\b', re.I)
 _ROMAN = {'i': 1, 'ii': 2, 'iii': 3, 'iv': 4, 'v': 5, 'vi': 6}
+
+
+_ACTION = re.compile(r'들어\s*(?:보|봐)|따라가|비교|귀\s*(?:를\s*)?기울|살펴|확인해|짚어|느껴\s*보', re.I)
+
+
+def unrated(text):
+    """Drop sentences that present a sound quality as found, such as '잔향이 돋보이는 음반'. An invitation to listen stays."""
+    sentences = re.split(r'(?<=[.!?。])\s+', (text or '').strip())
+    return ' '.join(s for s in sentences if not _SOUND.search(s) or _ACTION.search(s) and not _VERDICT.search(s))
 
 
 def _supported(reason):
@@ -57,7 +66,7 @@ def _movement(reason, track):
 def explain(album, reason, audio, orchestral):
     """Return the card fields for one selected album without changing its identity."""
     track = album.get('matchedTrack') or ''
-    text = music.listening_cue(reason) if audio else _supported(reason)
+    text = music.listening_cue(reason) if audio else unrated(_supported(reason))
     text = _same_performers(_same_composer(text, album), album) if text else text
     if text and _other_work(text, track or album['title']):
         music.discovery_event('listening cue names another work', id=album['id'])
@@ -71,6 +80,9 @@ def explain(album, reason, audio, orchestral):
             card['listeningPoint'] = '청취 실험 · ' + music.track_experiment(track, orchestral)
         if evidence:
             card['recordingEvidence'] = evidence
+
+    elif not text and track:
+        card['listeningPoint'] = '들어 볼 점 · ' + music.track_experiment(track, orchestral)
 
     facts = [dict(kind='release', value=album['title'], source=album.get('provider', ''))]
     if track:

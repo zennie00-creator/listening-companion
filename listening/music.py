@@ -16,8 +16,8 @@ from .experience import album_identity
 from .identity import (catalogue_words, composer_key, contains_name, edition_keys, fold, names_composer, normalize, performer_key,
                        recorded_year, reference_work_keys, work_keys)
 from .links import MusicError, manual_album
-from .query import catalogue_english
-from .verify import check_work
+from .query import catalogue_english, composers_in
+from .verify import asked_work, check_work, composers_named
 
 
 @lru_cache(maxsize=None)
@@ -372,7 +372,9 @@ def classical_work(search):
 def track_experiment(track, orchestral=False):
     """A listening task tied to a verified track title. It names no instrument that
     the title or the orchestral request does not support, and judges no sound."""
-    if re.search(r'duet|chorus|choral|gesang', track, re.I):
+    # 'Symphony No. 9 "Choral": II. Molto vivace' is a movement without voices: a nickname of the work says nothing here.
+    movement = re.sub(r'["“„(][^"”)]*["”)]', ' ', track.rsplit(': ', 1)[-1])
+    if re.search(r'duet|chorus|choral|gesang', movement, re.I):
         task = '목소리가 들어오는 지점의 앞뒤를 반복해, 반주의 선율을 계속 따라갈 수 있는지 같은 음량에서 비교해 보세요.'
     elif re.search(r'carillon|\bbells?\b|glocken', track, re.I):
         task = '종소리처럼 짧게 울리는 음을 찾아, 첫 타격의 윤곽과 다음 음 아래로 남는 울림을 따로 들어 보세요.'
@@ -386,6 +388,34 @@ def track_experiment(track, orchestral=False):
         task = ('음이 겹치는 한 구절을 두 번 듣고, 한 번은 현의 리듬을, 다음에는 짧은 음이 사라지는 시간을 따라가 보세요.' if orchestral else
                 '음이 겹치는 한 구절을 두 번 듣고, 한 번은 가장 낮은 선율을, 다음에는 짧은 음이 사라지는 시간을 따라가 보세요.')
     return f'〈{track}〉 — {task}'
+
+
+def track_lengths(albums):
+    """{album id: {movement: seconds}} for the work that each album was matched on. One question for all."""
+    import requests
+    ids = {album_identity(a['id']): a for a in albums if a.get('provider') == 'Apple Music' and a.get('matchedTrack')}
+    if len(ids) < 2:
+        return {}
+    try:
+        response = catalogue_get('https://itunes.apple.com/lookup', params={'country': 'us', 'entity': 'song', 'limit': 200, 'id': ','.join(ids)},
+                                 timeout=discovery_timeout(15, 6))
+        response.raise_for_status()
+        rows = response.json()['results']
+    except (requests.RequestException, KeyError, ValueError, TypeError, MusicError):
+        return {}
+    found = {}
+    for row in rows:
+        album = ids.get(str(row.get('collectionId')))
+        stem = re.match(r'.*?\bno\.?\s*\d+', (album or {}).get('matchedTrack') or '', re.I)
+        if stem and row.get('kind') == 'song' and row.get('trackTimeMillis') and contains_name(row.get('trackName') or '', stem[0]):
+            found.setdefault(album['id'], []).append(row['trackTimeMillis'] / 1000)
+    return found
+
+
+def same_lengths(one, other):
+    """Every movement lasts the same within one per cent and a few seconds: two pressings of one recording.
+    A performer's new recording of a long work differs somewhere."""
+    return len(one) == len(other) >= 3 and all(abs(a - b) <= max(4, .012 * max(a, b)) for a, b in zip(one, other))
 
 
 def release_track(album, artist, titles=()):
@@ -416,6 +446,68 @@ def work_recordings(term, artist, aliases, composer=''):
     return collection_metadata(albums) if albums else []
 
 
+# Effects, sound-alikes and mood tracks that carry the title of a work or an album.
+ALTERED = re.compile(r'\bslowed\b|\bsped\b|\b8d audio\b|nightcore|\blo-?fi\b|\bkaraoke\b|\bringtone|\bmusic box\b|\b8-?bit\b|\btribute to\b|\bremix(?:es)?\b', re.I)
+# A reduction of an orchestral work. 'Arr. for Orchestra' is the opposite case.
+REDUCED = re.compile(r'\b(?:two|2) pianos\b|\bpiano (?:duo|duet|version|reduction|transcription)\b|\bfour[- ]hands?\b|\btranscri(?:bed|ptions?)\b(?! for orch)|'
+                     r'\b(?:arr(?:\.|anged)?|version) (?:by [^)]*?)?for (?!.{0,20}orch)|\bfor (?:solo )?(?:piano|organ|guitar|accordion)\b(?! (?:and|&) orch)', re.I)
+
+
+def is_performer(name):
+    """These composers left recordings as players or conductors, so their name may be a real credit."""
+    return bool(re.search(r'rachmanino|bernstein|boulez|britten|stravinsky|copland|elgar|prokofiev|shostakovich|bart[oó]k|adams|walton|poulenc|messiaen', name, re.I))
+
+
+# Singles and samplers: real releases, but no album to recommend in place of the one proposed.
+SAMPLER = re.compile(r'- (?:single|ep)$|\bbest of\b|\bessentials?\b|\bgreatest\b|#nowspinning|\bfor (?:sleep|study|relax)', re.I)
+
+
+def names_track(row, composer, aliases):
+    """The catalogue row is a track of this work: its title names the work, and the row shows whose work it is."""
+    title = row.get('trackName') or ''
+    # A nickname can belong to another work (e.g. Holst's Jupiter).
+    numbered = [name for name in aliases if any(c.isdigit() for c in name)]
+    alias = next((name for name in numbered or aliases if contains_name(title, name)), None)
+    if re.search(r'chamber symphon', title, re.I) and not re.search(r'chamber', ' '.join(aliases), re.I):
+        return None  # Another series of works, with its own numbers.
+    if row.get('kind') != 'song' or not alias or ALTERED.search(f"{title} {row.get('collectionName')}"):
+        return None
+    # The search term is not composer evidence. Anthologies often omit it.
+    if composer and not any(names_composer(row.get(field) or '', composer)
+                            for field in ('collectionName', 'trackName', 'composerName', 'artistName')):
+        return None
+    return None if whose_work(row, composer, aliases) == 'other' else alias
+
+
+# A title made of these words alone ('Serenade for Strings') fits works of many composers.
+_FORMS = {*'symphony sinfonia sinfonie concerto sonata suite serenade divertimento octet septet sextet quintet quartet trio introduction and allegro overture '
+          'variations nocturne nocturnes lullaby for in the a strings string orchestra piano violin cello chamber major minor flat sharp no op'.split()}
+
+
+def _one_composer(row, composer, aliases):
+    """Nobody else's name on the disc, or a title that only this work has."""
+    distinctive = any(not w.isdigit() and len(w) > 1 and w not in _FORMS for w in catalogue_words(aliases[0]))
+    text = f"{row.get('collectionName')} {row.get('trackName')}"
+    return distinctive or names_composer(row.get('trackName') or '', composer) or not (
+        composers_in(text) - {composer_key(composer)} or composers_named(text) - composers_named(composer))
+
+
+def whose_work(row, composer, aliases):
+    """check_work for a numbered work: an album of two composers names both, and the number alone does not say whose track it is."""
+    work = asked_work(f'{composer} {aliases[0]}') if composer else None
+    holds = check_work(dict(title=row.get('collectionName'), matchedTrack=row.get('trackName'), artists=row.get('artistName')), work) if work else 'match'
+    if holds == 'unknown' and any(names_composer(row.get(field) or '', composer) for field in ('composerName', 'artistName')):
+        return 'match'
+    return holds
+
+
+def _track_album(row, composer, alias):
+    album = apple_collection(row)
+    return album and dict(album, matchedTrack=row['trackName'], matchedArtists=row['artistName'],
+                          trackReleaseYear=(row.get('releaseDate') or '')[:4], verifiedComposer=composer_key(composer),
+                          verifiedWork=': '.join(filter(None, (composer, alias))))
+
+
 def work_tracks(term, artist, aliases, composer=''):
     """Releases with a verified track, by id. 'artists' is still the track credit
     until collection_metadata supplies the release credit."""
@@ -433,32 +525,60 @@ def work_tracks(term, artist, aliases, composer=''):
         if normalize(short) not in {normalize(q) for q in queries}:
             queries.append(short)
 
-    # A nickname can belong to another work (e.g. Holst's Jupiter).
-    numbered = [name for name in aliases if any(c.isdigit() for c in name)]
     for query in queries:
         albums = {}
         for row in apple_search(query, 'song'):
-            title = row.get('trackName') or ''
-            if (row.get('kind') != 'song' or not contains_name(row.get('artistName') or '', artist)
-                    or composer_credit(row['artistName'], artist, composer)):
+            if not contains_name(row.get('artistName') or '', artist) or composer_credit(row['artistName'], artist, composer):
                 continue
-            if not any(contains_name(title, name) for name in numbered or aliases):
-                continue
-            album = apple_collection(row)
+            alias = names_track(row, composer, aliases)
+            album = alias and _track_album(row, composer, alias)
             if album:
-                # The search term is not composer evidence. Anthologies often omit it.
-                if composer and not any(names_composer(row.get(field) or '', composer)
-                                        for field in ('collectionName', 'trackName', 'composerName', 'artistName')):
-                    continue
-                alias = next(name for name in numbered or aliases if contains_name(title, name))
-                albums.setdefault(album['id'], dict(album, matchedTrack=title, matchedArtists=row['artistName'],
-                                                    trackReleaseYear=(row.get('releaseDate') or '')[:4],
-                                                    verifiedComposer=composer_key(composer),
-                                                    verifiedWork=': '.join(filter(None, (composer, alias)))))
+                albums.setdefault(album['id'], album)
         discovery_event('work filter', query=query, matched=len(albums))
         if albums:
             return albums
     return {}
+
+
+def open_work_tracks(term, artist, aliases, composer):
+    """For an open request: this performer's release of the work, else other performers' ones, marked 'insteadOf'.
+
+    The plan chose the work, and its performer is often not in the catalogue. Two questions at most:
+    the lead itself, then the work alone."""
+    refused, others = None, {}
+    first = term if normalize(artist) in normalize(term) else f'{term} {artist}'
+    for query, size in [(first, 0)] * bool(artist) + [(f'{composer} {aliases[0]}', 100)]:
+        albums = {}
+        try:
+            rows = apple_search(query, 'song', size)
+        except CatalogueRefused as error:
+            refused = error
+            continue
+        for row in rows:
+            alias = names_track(row, composer, aliases)
+            album = alias and _track_album(row, composer, alias)
+            if not album:
+                continue
+            credit = row['artistName']
+            if whose_work(row, composer, aliases) != 'match' or not asked_work(f'{composer} {aliases[0]}') and not _one_composer(row, composer, aliases):
+                continue
+            if artist and contains_name(credit, artist) and not composer_credit(credit, artist, composer):
+                albums.setdefault(album['id'], album)
+            elif (names_composer(row['collectionName'], composer) and not composer_credit(credit, credit.split(',')[0].split('&')[0], composer)
+                  and not REDUCED.search(f"{row['trackName']} {row['collectionName']}") and not SAMPLER.search(row['collectionName']) and not PSEUDONYMS.search(credit)
+                  and (_ENSEMBLE.search(credit) or re.search(r'[&,]', credit))
+                  and performer_key(credit) not in {performer_key(a['matchedArtists']) for a in others.values()}):
+                others.setdefault(album['id'], dict(album, insteadOf=artist))
+        discovery_event('work filter', query=query, matched=len(albums), others=len(others))
+        if albums:
+            return albums
+    if refused and not others:
+        raise refused
+    return dict(list(others.items())[:6])
+
+
+# Names that budget reissues invented or misused, so the credit says nothing about who plays.
+PSEUDONYMS = re.compile(r'Alberto Lizzio|Alfred Scholz|Henry Adolph', re.I)
 
 
 def catalogue_recordings(composer, title):
@@ -476,8 +596,7 @@ def catalogue_recordings(composer, title):
                 # Relaxation tracks and recompositions carry the name of the work too, seldom on an album named for its composer.
                 or not names_composer(row.get('collectionName') or '', composer)
                 or re.search(r'recomposed|\bafter [A-Z]|\barr(?:\.|anged)|\bfor (?:guitar|ukulele|saxophone|sleep)|\bsingle$', f"{track} {row.get('collectionName')}", re.I)
-                # Names that budget reissues invented or misused, so the credit says nothing about who plays.
-                or re.search(r'Alberto Lizzio|Alfred Scholz|Henry Adolph', row['artistName'], re.I)
+                or PSEUDONYMS.search(row['artistName']) or ALTERED.search(f"{track} {row.get('collectionName')}")
                 # An orchestral work by one player is an arrangement.
                 or not (re.search('Sonata|Quartet|Suite', title) or '|' in credit or ',' in row['artistName'])
                 or composer_credit(row['artistName'], row['artistName'], composer)):
@@ -786,7 +905,7 @@ def discover_album(title, artist, lookup, composer=''):
             continue
         def named(name):
             return [row for row in rows if contains_name(row['title'], name) and contains_name(performer_credit(row), artist)
-                    and not _other_album(row['title'], name) and not composer_credit(performer_credit(row), artist, composer)]
+                    and (not ALTERED.search(row['title']) or ALTERED.search(title)) and not _other_album(row['title'], name) and not composer_credit(performer_credit(row), artist, composer)]
         matches, wider = named(title), wider_title(title, artist)
         if wider and not matches:
             matches = [dict(row, sessionClaimed=True) if re.search(r'(?:19|20)\d\d', title) else row for row in named(wider)]

@@ -59,6 +59,7 @@ _OPUS = {
     ('Chopin', 'Piano Sonata'): {1: (4,), 2: (35,), 3: (58,)},
     ('Saint-Saëns', 'Piano Concerto'): {1: (17,), 2: (22,), 3: (29,), 4: (44,), 5: (103,)},
     ('Brahms', 'Violin Sonata'): {1: (78,), 2: (100,), 3: (108,)}, ('Schumann', 'Violin Sonata'): {1: (105,), 2: (121,)},
+    ('Schumann', 'Symphony'): {1: (38,), 2: (61,), 3: (97,), 4: (120,)}, ('Mendelssohn', 'Symphony'): {3: (56,), 4: (90,), 5: (107,)},
     ('Prokofiev', 'Violin Sonata'): {1: (80,), 2: (94,)}, ('Brahms', 'Cello Sonata'): {1: (38,), 2: (99,)},
     ('Saint-Saëns', 'Cello Concerto'): {1: (33,), 2: (119,)}, ('Bruch', 'Violin Concerto'): {1: (26,), 2: (44,), 3: (58,)},
     ('Mendelssohn', 'Piano Trio'): {1: (49,), 2: (66,)}, ('Brahms', 'Piano Trio'): {1: (8,), 2: (87,), 3: (101,)},

@@ -7,6 +7,7 @@ _FORM = re.compile(r'교향곡|심포니|협주곡|콘체르토|소나타|사중
                    r'에튀드|연습곡|전주곡|왈츠|미사|서곡|작품\s*번호|symphon|concerto|sonata|quartet|trio|quintet|suite|rhapsod|ballade|scherzo|'
                    r'nocturne|prelude|waltz|\bop\b|\bk\s*\.?\s*\d|bwv', re.I)
 _SYMPHONY, _PIANO, _VIOLIN, _CELLO, _SONATA = '교향곡', '피아노 협주곡', '바이올린 협주곡', '첼로 협주곡', '피아노 소나타'
+_VSONATA, _TRIO = '바이올린 소나타', '피아노 삼중주'
 # Numbers that listeners use for more than one well-known work of the same composer.
 # A number missing here (Mahler 2, Beethoven 9) is left to the planner.
 _SHARED = (
@@ -21,14 +22,15 @@ _SHARED = (
     (r'쇼팽|chopin', {n: (_PIANO, _SONATA) for n in (1, 2)}),
     (r'바르톡|버르토크|bart[oó]k', {1: (_PIANO, _VIOLIN, '현악 사중주'), 2: (_PIANO, _VIOLIN, '현악 사중주'), 3: (_PIANO, '현악 사중주')}),
     (r'프란츠 리스트|liszt', {n: (_PIANO, '헝가리 랩소디') for n in (1, 2)}),
+    (r'(?<!클라라 )슈만|(?<!clara )schumann', {1: (_SYMPHONY, _VSONATA, _SONATA, '현악 사중주', _TRIO), 2: (_SYMPHONY, _VSONATA, _SONATA, '현악 사중주', _TRIO)}),
     (r'모차르트|mozart', {n: (_PIANO, _SYMPHONY) for n in range(20, 28)}),
 )
 
 
 _ENGLISH = {_SYMPHONY: 'Symphony', _PIANO: 'Piano Concerto', _VIOLIN: 'Violin Concerto', _CELLO: 'Cello Concerto',
-            _SONATA: 'Piano Sonata', '현악 사중주': 'String Quartet'}
+            _SONATA: 'Piano Sonata', _VSONATA: 'Violin Sonata', _TRIO: 'Piano Trio', '현악 사중주': 'String Quartet'}
 _LATIN = ('Rachmaninoff', 'Tchaikovsky', 'Brahms', 'Beethoven', 'Prokofiev', 'Shostakovich', 'Saint-Saëns', 'Mendelssohn', 'Chopin',
-          'Bartók', 'Liszt', 'Mozart')
+          'Bartók', 'Liszt', 'Schumann', 'Mozart')
 
 
 def named_work(direction):
@@ -69,6 +71,20 @@ def ambiguous_work(direction, genre=''):
     return f"{found[0]}은 {', '.join(found[1])} 가운데 어느 작품인가요?" if found else ''
 
 
+# The highest number in use, for works that nobody can record. Mozart's old numbering reaches 55.
+_LAST = {('Mozart', 'Symphony'): 55, ('Beethoven', 'Symphony'): 10, ('Brahms', 'Symphony'): 4, ('Mahler', 'Symphony'): 10, ('Tchaikovsky', 'Symphony'): 7,
+         ('Schumann', 'Symphony'): 4, ('Sibelius', 'Symphony'): 8, ('Bruckner', 'Symphony'): 9, ('Shostakovich', 'Symphony'): 15, ('Haydn', 'Symphony'): 108,
+         ('Rachmaninoff', 'Symphony'): 3, ('Schubert', 'Symphony'): 10, ('Dvořák', 'Symphony'): 9, ('Prokofiev', 'Symphony'): 7,
+         ('Beethoven', 'Piano Concerto'): 7, ('Mozart', 'Piano Concerto'): 27, ('Rachmaninoff', 'Piano Concerto'): 5, ('Beethoven', 'Piano Sonata'): 32}
+
+
+def no_such_work(direction):
+    """What to ask when the composer wrote no work with this number, else ''."""
+    work = asked_work(direction)
+    last = _LAST.get(work[:2]) if work else None
+    return f'번호가 {work[2]}번인 {work[0]}의 작품({work[1]})은 확인되지 않습니다. 작품 번호를 확인해 주세요.' if last and work[2] > last else ''
+
+
 def only_names_work(direction):
     """The request asks for one numbered work and nothing else: no performer, album, period or sound.
     The planner may still label it as an album or performer search."""
@@ -102,7 +118,7 @@ def requested_count(direction):
 def without_count(summary):
     """The planner writes its summary before any album is looked up, so it cannot say how many there are."""
     parts = re.split(r'(?<=[.!?])\s+', summary or '')
-    counted = r'(?<![가-힣\d])(?:\d+|한|두|세|네|다섯|여섯)\s*(?:가지|장|개|종|편|음반|앨범|녹음|연주)'
+    counted = r'(?<![가-힣\d])(?:\d+|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*(?:가지|장|개|종|편|음반|앨범|녹음|연주)'
     return ' '.join(part for part in parts if not re.search(counted, part))
 
 
