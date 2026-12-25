@@ -1,7 +1,7 @@
 """What the request itself settles: which work it names and which recording period."""
 import re
 
-from .verify import composers_named
+from .verify import asked_work, composers_named, spelled_out, without_work
 
 _FORM = re.compile(r'교향곡|심포니|협주곡|콘체르토|소나타|사중주|삼중주|오중주|콰르텟|트리오|모음곡|랩소디|광시곡|발라드|스케르초|녹턴|야상곡|'
                    r'에튀드|연습곡|전주곡|왈츠|미사|서곡|작품\s*번호|symphon|concerto|sonata|quartet|trio|quintet|suite|rhapsod|ballade|scherzo|'
@@ -34,7 +34,7 @@ _LATIN = ('Rachmaninoff', 'Tchaikovsky', 'Brahms', 'Beethoven', 'Prokofiev', 'Sh
 def named_work(direction):
     """(composer, title) in catalogue English when the request itself settles one of the works above, else None.
     These works exist, so a question from the model about them is not needed."""
-    found = set()
+    found, direction = set(), spelled_out(direction)
     for latin, (composer, numbers) in zip(_LATIN, _SHARED):
         if not re.search(composer, direction, re.I):
             continue
@@ -48,6 +48,7 @@ def named_work(direction):
 
 def ambiguous_work(direction, genre=''):
     """A question when the request gives a composer and a number that fit several works, else ''."""
+    direction = spelled_out(direction)
     if _FORM.search(f'{direction} {genre}'):
         return ''
     for composer, numbers in _SHARED:
@@ -62,16 +63,12 @@ def ambiguous_work(direction, genre=''):
 
 
 def only_names_work(direction):
-    """The request asks for one of the works above and nothing else: no performer, album, period or sound.
+    """The request asks for one numbered work and nothing else: no performer, album, period or sound.
     The planner may still label it as an album or performer search."""
-    work = named_work(direction)
+    work = asked_work(direction)
     if not work:
         return False
-    composer, numbers = _SHARED[_LATIN.index(work[0])]
-    form, number = work[1].rsplit(' No. ', 1)
-    korean = next(name for name, english in _ENGLISH.items() if english == form)
-    rest = re.sub(composer, ' ', direction, flags=re.I)
-    rest = re.sub(rf'{korean.replace(" ", chr(92) + "s*")}|{form}|(?:제\s*)?{number}\s*번|(?:no\.?\s*|#\s*)?(?<!\d){number}(?!\d)', ' ', rest, flags=re.I)
+    rest = without_work(direction, work)
     rest = re.sub(r'추천\s*(?:해|부탁)?\s*(?:줘|주세요|드려요|드립니다|합니다|할게요)?(?:요)?|찾아\s*(?:줘|주세요)(?:요)?|(?:듣고|들어\s*보고)\s*(?:싶어|싶습니다|싶은)(?:요)?|'
                   r'들려\s*(?:줘|주세요)(?:요)?|(?:음반|앨범|명반|녹음|연주|음악|곡)(?:들)?|좋은|다른|여러|(?:좀|의|을|를|은|는|이|가|로|으로)(?![가-힣])|'
                   r'\b(?:please|recommend|recordings?|albums?|of|the|a|by|find|me|some|good)\b', ' ', rest, flags=re.I)

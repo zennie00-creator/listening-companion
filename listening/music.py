@@ -13,6 +13,7 @@ from urllib.parse import urlsplit, urlunsplit, urlencode
 
 from .experience import album_identity
 from .links import MusicError, manual_album
+from .verify import check_work
 
 
 def normalize(text):
@@ -379,13 +380,21 @@ def work_recordings(term, artist, aliases, composer=''):
 
 def catalogue_recordings(composer, title):
     """Track-verified recordings of one named work, one for each set of performers."""
-    albums, credits = {}, set()
+    form, number = title.rsplit(' No. ', 1)
+    albums, credits, work = {}, set(), (composer, form, int(number))
     for row in apple_search(f'{composer} {title}', 'song'):
         track, credit = row.get('trackName') or '', performer_key(row.get('artistName') or '')
-        if (row.get('kind') != 'song' or not contains_name(track, title) or not credit or credit in credits
+        found = dict(title=row.get('collectionName'), matchedTrack=track, artists=row.get('artistName'))
+        if (row.get('kind') != 'song' or not credit or credit in credits
+                # The composer's name on a coupling does not make every work on it theirs.
+                or check_work(found, work) != 'match'
+                # Relaxation tracks and recompositions carry the name of the work too, seldom on an album named for its composer.
                 or not names_composer(row.get('collectionName') or '', composer)
+                or re.search(r'recomposed|\bafter [A-Z]|\barr(?:\.|anged)|\bfor (?:guitar|ukulele|saxophone|sleep)|\bsingle$', f"{track} {row.get('collectionName')}", re.I)
+                # Names that budget reissues invented or misused, so the credit says nothing about who plays.
+                or re.search(r'Alberto Lizzio|Alfred Scholz|Henry Adolph', row['artistName'], re.I)
                 # An orchestral work by one player is an arrangement.
-                or not (re.search('Sonata|Quartet', title) or '|' in credit or ',' in row['artistName'])
+                or not (re.search('Sonata|Quartet|Suite', title) or '|' in credit or ',' in row['artistName'])
                 or composer_credit(row['artistName'], row['artistName'], composer)):
             continue
         album = apple_collection(row)
