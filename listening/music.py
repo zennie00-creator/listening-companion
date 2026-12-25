@@ -361,17 +361,26 @@ def brainz_albums(query):
     return result
 
 
+# These models reason by default, and that counts towards max_output_tokens: a
+# reply can be used up before any JSON is written. Listed by exact name because
+# other models refuse the setting or this value.
+REASONING_EFFORT = {'gpt-6-luna': 'none'}
+
+
 def ai_json(key, model, instructions, content, image=None):
     import requests
     message = [{'type': 'input_text', 'text': json.dumps(content, ensure_ascii=False)}]
     if image:
         data, mime = image
         message.append({'type': 'input_image', 'image_url': 'data:' + mime + ';base64,' + base64.b64encode(data).decode()})
+    body = {'model': model, 'store': False,
+            'input': [{'role': 'developer', 'content': instructions}, {'role': 'user', 'content': message}],
+            'text': {'format': {'type': 'json_object'}}, 'max_output_tokens': 1200}
+    if model in REASONING_EFFORT:
+        body['reasoning'] = {'effort': REASONING_EFFORT[model]}
     try:
         response = requests.post('https://api.openai.com/v1/responses', headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'},
-            json={'model': model, 'store': False,
-                  'input': [{'role': 'developer', 'content': instructions}, {'role': 'user', 'content': message}],
-                  'text': {'format': {'type': 'json_object'}}, 'max_output_tokens': 1200}, timeout=discovery_timeout(40, 20))
+            json=body, timeout=discovery_timeout(40, 20))
         if not response.ok:
             raise MusicError(f'AI 서비스 응답 오류 ({response.status_code}). 입력과 기록은 유지됩니다.')
         payload = response.json()
