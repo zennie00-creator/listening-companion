@@ -270,6 +270,10 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
                 music.discovery_event('catalogue spelling', original=original['term'], term=search['term'])
             if search.get('vague'):
                 music.discovery_event('composer missing, reason dropped', term=search['term'], artist=search['artist'])
+            if music.rejects_itself(search.get('reason')):
+                shortage.append('lead rejects itself')
+                music.discovery_event('lead rejects itself', term=search['term'], artist=search['artist'])
+                continue
             if broad and substitutes_ensemble(search, ensemble):
                 shortage.append('other ensemble')
                 music.discovery_event('other ensemble', term=search['term'], artist=search['artist'])
@@ -334,6 +338,7 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
         direction = request['direction'] + '\n같은 조건에서 앞서 검색한 다음 음반 이외의 후보를 골라주세요: ' + tried
         if broad:
             direction += '\n앞서 시도한 작품을 제외하고 서로 다른 작품을 하나씩 제시하세요. 같은 작품의 모음곡과 전곡은 한 작품으로 셉니다. 지휘자·악단도 바꿔 주세요.'
+        direction += music.ALREADY_SEARCHED.get(model, '')
         try:
             music.discovery_event('supplemental plan requested')
             alternatives = music.plan_searches(api_key, model, direction, request['genre'], request['goals'], history,
@@ -365,7 +370,7 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
         if index >= distinct:
             entry = dict(entry, album=dict(entry['album'], sessionUnconfirmed=True))
         album = dict(entry['album'] | guide.get(entry['album']['id'], {}), basisIds=entry['search']['basisIds'])
-        card = explain(album, entry['search']['reason'], audio, orchestral)
+        card = explain(album, music.supported_reason(entry['search']['reason'], album), audio, orchestral)
         if ensemble and not shows_ensemble(album, ensemble):
             card['ensembleUnconfirmed'] = True
         if broad and entry['search'].get('direction'):
