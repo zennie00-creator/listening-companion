@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from listening.music import MusicError, recording_options
+from listening.music import CatalogueRefused, MusicError, recording_options
 from listening.store import Store
 
 
@@ -178,10 +178,16 @@ class DiscoveryFlow(unittest.TestCase):
             {'term':'Bad2','artist':'Third artist','albumTitle':'Bad2'}]}
         first = dict(id='itunes-us-1001',title='First',artists='First artist',
                      url='https://music.apple.com/us/album/1001')
+        def lookup(title, *_):
+            if title == 'First':
+                return [first]
+            raise CatalogueRefused('catalogue failure')
         app=self.start()
         with patch('listening.music.ai_json', side_effect=[initial,{'clarification':'추가 후보 없음','searches':[]}]), \
-             patch('listening.music.discover_album',side_effect=[[first],MusicError('catalogue failure'),MusicError('catalogue failure')]):
+             patch('listening.music.discover_album',side_effect=lookup) as catalogue:
             self.submit(app,'새 관현악 음반을 듣고 싶어요.','클래식')
+        # A refused lead is asked once more, after the others, and then reported once.
+        self.assertEqual([c.args[0] for c in catalogue.call_args_list], ['First','Bad','Bad2','Bad','Bad2'])
         self.assertEqual(app.session_state['recommendations']['errors'], ['catalogue failure'])
         self.assertEqual(len(app.session_state['recommendations']['albums']),1)
 

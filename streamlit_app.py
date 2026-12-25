@@ -111,6 +111,8 @@ def render_candidate(album, key, choose=True):
             if album.get('referenceOnly'):
                 st.caption('참고 음반 · 카탈로그 페이지 확인일 ' + album.get('catalogueCheckedAt', '미상') + ' · 현재 제공·재생 여부 미확인')
                 st.caption('자료 대상 작품 · ' + album.get('referenceWork', ''))
+            if album.get('ensembleUnconfirmed'):
+                st.caption('요청하신 편성인지 미확인 · 카탈로그 표기만으로는 알 수 없습니다.')
             if album.get('releaseCreditUnconfirmed'):
                 st.caption('위 연주자는 확인한 수록곡의 크레디트입니다. 음반 전체의 크레디트는 확인하지 못했습니다.')
             if album.get('matchedTrack'):

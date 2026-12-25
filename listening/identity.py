@@ -185,13 +185,23 @@ def _qualified(key):
     return base, composer, year
 
 
+def _same_base(base, other):
+    """Movements of one performance can list different credits: only the finale of
+    Beethoven's Ninth names the singers. One credit inside the other is no difference."""
+    if base == other or not (base.startswith('work/') and other.startswith('work/')):
+        return base == other
+    (_, performers, stem), (_, other_performers, other_stem) = base.split('/', 2), other.split('/', 2)
+    first, second = set(performers.split('|')), set(other_performers.split('|'))
+    return stem == other_stem and (first <= second or second <= first)
+
+
 def shared_edition(keys, others):
     """'' when no key matches, 'same' when text identifies one edition or session,
     'unknown' when the same credits perform the same work and no year separates them."""
     relation = ''
     for base, composer, year in map(_qualified, keys):
         for other_base, other_composer, other_year in map(_qualified, others):
-            if (base != other_base or (year and other_year and year != other_year)
+            if (not _same_base(base, other_base) or (year and other_year and year != other_year)
                     or (composer and other_composer and composer != other_composer)):
                 continue
             if base.startswith('album/') or (year and year == other_year):

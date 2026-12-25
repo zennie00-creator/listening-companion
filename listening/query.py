@@ -5,7 +5,7 @@ the table the English form stays empty, because half-translated text finds the w
 music. Callers search the English form first and may retry the original once."""
 import re
 import unicodedata
-from .identity import _COMPOSERS, _TITLES
+from .identity import _COMPOSERS, _SPELLINGS, _SURNAMES, _TITLES, catalogue_words, composer_key
 
 HANGUL = re.compile('[가-힣]')
 
@@ -47,6 +47,18 @@ _TABLE = _names()
 def _is_word(text, start, end):
     """A name must stand alone: '리스트' is not the end of '피아니스트'."""
     return (start == 0 or not HANGUL.match(text[start - 1])) and (end == len(text) or not HANGUL.match(text[end]))
+
+
+# '라벨' is also a record label and '리스트' a list, so prose cannot name them.
+_PROSE = {korean: composer_key(latin) for korean, latin in {**_COMPOSERS, **_NAMES}.items() if korean not in ('라벨', '리스트')}
+_PARTICLE = r'(?=[^가-힣]|$|의|가|는|은|이|을|를|와|과|도|에)'
+
+
+def composers_in(text):
+    """Surnames of the composers that a sentence or a title names."""
+    text = unicodedata.normalize('NFC', text or '')
+    found = {_SPELLINGS.get(word, word) for word in catalogue_words(text)} & _SURNAMES
+    return found | {key for korean, key in _PROSE.items() if re.search(r'(?<![가-힣])' + re.escape(korean) + _PARTICLE, text)}
 
 
 def _replace(text, korean, english):

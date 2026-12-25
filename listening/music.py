@@ -248,6 +248,10 @@ def session_year(album):
     return '', ''
 
 
+class CatalogueRefused(MusicError):
+    """Apple did not answer. The same question often works moments later."""
+
+
 def apple_search(query, entity):
     import requests
     try:
@@ -260,7 +264,7 @@ def apple_search(query, entity):
         discovery_event('Apple rows', count=len(rows['results']))
         return rows['results']
     except (requests.RequestException, ValueError):
-        raise MusicError('Apple 카탈로그에 연결하지 못했습니다. 주소 직접 연결도 사용할 수 있습니다.') from None
+        raise CatalogueRefused('Apple 카탈로그에 연결하지 못했습니다. 주소 직접 연결도 사용할 수 있습니다.') from None
 
 
 def apple_collection(row):
@@ -600,7 +604,7 @@ def discover_album(title, artist, lookup):
                 query = f'release:{json.dumps(title, ensure_ascii=False)} AND artist:{json.dumps(artist, ensure_ascii=False)}'
             rows = lookup(query, provider)
         except MusicError as exc:
-            error = exc
+            error = error or exc
             continue
         matches = [row for row in rows if contains_name(row['title'], title)
                    and contains_name(row['artists'], artist) and not _other_album(row['title'], title)]
@@ -628,7 +632,11 @@ def plan_searches(key, model, direction, genre, goals, notes, round_index=0, exc
         f'For scope discovery return {WIDE} searches instead, and give each a direction: '
         'close (a safe match for the request or, if notes are supplied, for their stated likes), '
         'step (one element changed: period, ensemble, composer or performer) or '
-        'new (an unexpected choice that still meets every explicit condition). Write scope and summary before searches, and order the searches close, step, new, repeated three times. '
+        'new (an unexpected choice that still meets every explicit condition). '
+        'An album found on standard best-of lists for its genre is never new: put it under close, and for new choose '
+        'less widely known performers, periods, regions or labels that you are sure exist. '
+        'An ensemble named in the request is an explicit condition: for a trio offer only trio albums, never solo, duo or larger groups. '
+        'Write scope and summary before searches, and order the searches close, step, new, repeated three times. '
         'Without notes never say that something is familiar to the user. Keep each discovery reason to one sentence under 60 Korean characters. '
         'If a numbered work is ambiguous or impossible to identify, or constraints need clarification, '
         'return clarification (one Korean question or explanation) with empty searches. Do not guess. '
@@ -642,6 +650,7 @@ def plan_searches(key, model, direction, genre, goals, notes, round_index=0, exc
         'Provide the composer surname and workAliases in US track-list spelling. For broad orchestral discovery '
         'each lead must target a different composition, including in supplemental plans. Suites, translations '
         'and alternate performances of the same ballet occupy one slot. '
+        'Always give composer for a classical work, and never put a year or edition in artist or term. '
         'Use one principal credit in the catalogue language; keep artist and title in separate fields. '
         'When an exact listed reference is relevant, return its editorialOption number, the corresponding albumTitle and artist exactly as listed. '
         'Use the hints as leads only when relevant, not proof of sound quality. Never invent a source. '
@@ -676,6 +685,9 @@ def plan_searches(key, model, direction, genre, goals, notes, round_index=0, exc
     if not isinstance(result, dict) or not isinstance(result.get('searches'), list):
         raise MusicError('AI 검색 조건을 읽지 못했습니다. 같은 입력으로 다시 시도해 주세요.')
     clarification = result.get('clarification')
+    if not result['searches'] and not clarification:
+        # Some models put the explanation in summary instead.
+        clarification = result.get('summary')
     if isinstance(clarification, str) and clarification.strip():
         return {'summary': clarification.strip()[:600], 'clarification': True, 'searches': []}
     valid_ids = {n['id'] for n in notes}
@@ -687,6 +699,8 @@ def plan_searches(key, model, direction, genre, goals, notes, round_index=0, exc
                          'basisIds': list(dict.fromkeys(v for v in (search.get('basisIds') or []) if isinstance(v, str) and v in valid_ids)) if isinstance(search.get('basisIds'), list) else []})
         if isinstance(search.get('catalogueArtist'), str):
             searches[-1]['catalogueArtist'] = search['catalogueArtist'][:160]
+        if isinstance(search.get('composer'), str) and search['composer'].strip():
+            searches[-1]['composer'] = search['composer'].strip()[:80]
         if result.get('scope') == 'discovery' and search.get('direction') in DIRECTIONS:
             searches[-1]['direction'] = search['direction']
         title = search.get('albumTitle')
@@ -697,8 +711,6 @@ def plan_searches(key, model, direction, genre, goals, notes, round_index=0, exc
             names = [v.strip()[:80] for v in aliases[:5] if isinstance(v, str) and len(normalize(v)) >= 3 and not normalize(v).isdigit()]
             if names:
                 searches[-1]['workAliases'] = names
-                if isinstance(search.get('composer'), str):
-                    searches[-1]['composer'] = search['composer'].strip()[:80]
         editorial_index = search.get('editorialOption')
         if type(editorial_index) is int and 1 <= editorial_index <= len(references):
             item = references[editorial_index - 1]

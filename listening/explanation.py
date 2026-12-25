@@ -4,6 +4,7 @@ The plan's reason was written before any catalogue lookup, so it is checked agai
 the verified track here and never promoted to a fact."""
 import re
 from . import music
+from .query import composers_in
 
 _VERDICT = re.compile(r'최고|탁월|우수|뛰어난|극찬|훌륭|명확하게\s*들리|잘\s*들리|\b(?:best|excellent|superb|outstanding)\b', re.I)
 _SOUND = re.compile(r'음질|녹음|음향|사운드|마스터|잔향|해상도|\b(?:recording|sound|mastering)\b', re.I)
@@ -14,6 +15,18 @@ def _supported(reason):
     """Drop sentences that rate a recording. No one has listened to this release."""
     sentences = re.split(r'(?<=[.!?。])\s+', (reason or '').strip())
     return ' '.join(s for s in sentences if not (_VERDICT.search(s) and _SOUND.search(s)))
+
+
+def _same_composer(reason, album):
+    """Drop sentences about composers this album does not show. Some plans pair a cue
+    for one composer's symphony with another composer's album."""
+    shown = composers_in(' '.join(str(album.get(field) or '') for field in
+                                  ('title', 'artists', 'matchedTrack', 'verifiedComposer', 'verifiedWork')))
+    sentences = re.split(r'(?<=[.!?。])\s+', reason)
+    kept = [s for s in sentences if not (shown and composers_in(s) and not shown & composers_in(s))]
+    if len(kept) < len(sentences):
+        music.discovery_event('listening cue names another composer', id=album['id'])
+    return ' '.join(kept)
 
 
 def _other_work(reason, track):
@@ -35,7 +48,8 @@ def explain(album, reason, audio, orchestral):
     """Return the card fields for one selected album without changing its identity."""
     track = album.get('matchedTrack') or ''
     text = music.listening_cue(reason) if audio else _supported(reason)
-    if text and _other_work(text, track):
+    text = _same_composer(text, album) if text else text
+    if text and _other_work(text, track or album['title']):
         music.discovery_event('listening cue names another work', id=album['id'])
         text = ''
     card = dict(album, reason=text)
