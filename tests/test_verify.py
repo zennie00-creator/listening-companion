@@ -2,7 +2,7 @@
 import unittest
 
 from listening.requested import shares_disc
-from listening.verify import asked_work, check_work
+from listening.verify import another_composer, asked_performers, asked_work, check_work, credited
 
 RACH1, RACH2 = ('Rachmaninoff', 'Piano Concerto', 1), ('Rachmaninoff', 'Piano Concerto', 2)
 TCHAIKOVSKY1, JUPITER = ('Tchaikovsky', 'Piano Concerto', 1), ('Mozart', 'Symphony', 41)
@@ -23,6 +23,37 @@ class RequestTests(unittest.TestCase):
         for direction in ('', '베토벤 5번', '주피터', '홀스트 행성 목성(주피터)', '베토벤 교향곡 5번과 7번', '베토벤 교향곡 5번 피아노 협주곡 3번', '늦은 밤 재즈',
                           '브람스와 말러의 교향곡 1번', '베토벤 비창'):
             self.assertIsNone(asked_work(direction), direction)
+
+    def test_every_wording_of_a_numbered_work(self):
+        forms = ('{c} {f} {n}번', '{c} {n}번 {f}', '{c}의 {n}번 {f} 추천해줘', '{c} {f} 제{n}번', '{f} {n}번 {c}', '{n}번 {f} {c}', '{c} {f} no.{n}',
+                 '{c}{f}{n}번', '{c} {f} {n}', '{c} {f} #{n}', '{c} 제 {n} {f}', '{c} {n} 번 {f}', '{c} {f} {n}번 음반 3장')
+        for korean, form, number, work in (
+                ('라흐마니노프', '피아노 협주곡', 1, RACH1), ('쇼스타코비치', '현악 사중주', 8, ('Shostakovich', 'String Quartet', 8)),
+                ('모차르트', '피아노협주곡', 20, ('Mozart', 'Piano Concerto', 20)), ('바흐', '무반주 첼로 모음곡', 1, ('Bach', 'Cello Suite', 1))):
+            for wording in forms:
+                text = wording.format(c=korean, f=form, n=number)
+                self.assertEqual(work, asked_work(text), text)
+        for text, work in (('라피협 2번', RACH2), ('라흐마니노프 1번 협주곡', RACH1), ('라흐마니노프 첫번째 피아노 협주곡', RACH1),
+                           ('Rachmaninoff 1st piano concerto', RACH1), ('말러 5번', ('Mahler', 'Symphony', 5))):
+            self.assertEqual(work, asked_work(text), text)
+        for text in ('베토벤 교향곡 3장 추천', '베토벤 교향곡 2악장이 좋은 것', '베토벤 교향곡 1962년 녹음', '말러 5번 들었어요',
+                     '베토벤 교향곡 5번 피아노 협주곡 3번', '라흐마니노프 1번'):
+            self.assertIsNone(asked_work(text), text)
+
+    def test_a_named_performer_is_required(self):
+        for text, names in (('카라얀의 베토벤 교향곡 9번', {'karajan'}), ('카라얀이 녹음한 베토벤 교향곡 9번', {'karajan'}), ('유자 왕의 라피협 3번', {'wang'}),
+                            ('Gilbert Kaplan Mahler Symphony No. 2', {'kaplan'}), ('카라얀 말고 번스타인의 베토벤 9번', {'bernstein'}), ('Mahler 5 like Bernstein', set()),
+                            ('카라얀이 녹음한 베토벤 9번. 같은 녹음은 한 번만', {'karajan'}), ('카라얀 연주 말고 베토벤 9번', set()), ('카라얀을 좋아하는데 말러 5번', set())):
+            self.assertEqual(names, asked_performers(text), text)
+        self.assertTrue(credited(dict(artists='Herbert von Karajan & Philharmonia'), {'karajan'}))
+        self.assertFalse(credited(dict(artists='Daniel Barenboim & Staatskapelle Berlin'), {'karajan'}))
+
+    def test_a_wording_that_is_not_read_still_rejects_another_composer(self):
+        tchaikovsky = dict(title='Tchaikovsky: Piano Concerto No. 1')
+        self.assertTrue(another_composer(tchaikovsky, '라흐마니노프 1번이랑 2번 협주곡'))
+        self.assertFalse(another_composer(dict(title='Rachmaninov: Piano Concertos'), '라흐마니노프 1번이랑 2번 협주곡'))
+        self.assertFalse(another_composer(tchaikovsky, '라흐마니노프 협주곡 같은 다른 곡'))
+        self.assertFalse(another_composer(dict(title='Kind of Blue'), '라흐마니노프 1번이랑 2번 협주곡'))
 
 
 class AlbumTests(unittest.TestCase):
@@ -51,6 +82,8 @@ class AlbumTests(unittest.TestCase):
         self.check('match', JUPITER, 'Mozart: Symphonies Nos. 40 & 41 "Jupiter"', 'Symphony No. 41 in C Major, K. 551: I.')
         self.check('other', RACH2, 'Brahms: Piano Concerto No. 2', 'Piano Concerto No. 2: I.')
         self.check('other', RACH2, 'Rachmaninov: Symphony No. 2', 'Symphony No. 2: I.')
+        self.check('other', ('Mahler', 'Symphony', 5), 'Shostakovich: Symphony No. 5', 'Symphony No. 5: I.')
+        self.check('match', ('Rachmaninoff', 'Piano Concerto', 3), 'Rachmaniñov: Piaño Concerto No. 3')
         self.check('unknown', JUPITER, 'Holst: The Planets', 'Jupiter, the Bringer of Jollity')
 
     def test_other_music_on_the_disc_is_named_for_any_composer(self):

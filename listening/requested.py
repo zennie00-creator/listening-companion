@@ -1,8 +1,7 @@
 """What the request itself settles: which work it names and which recording period."""
 import re
 
-from .query import PERFORMERS, performers_in
-from .verify import asked_work, composers_named, without_work
+from .verify import asked_work, composers_named, spelled_out, without_work
 
 _FORM = re.compile(r'교향곡|심포니|협주곡|콘체르토|소나타|사중주|삼중주|오중주|콰르텟|트리오|모음곡|랩소디|광시곡|발라드|스케르초|녹턴|야상곡|'
                    r'에튀드|연습곡|전주곡|왈츠|미사|서곡|작품\s*번호|symphon|concerto|sonata|quartet|trio|quintet|suite|rhapsod|ballade|scherzo|'
@@ -35,7 +34,7 @@ _LATIN = ('Rachmaninoff', 'Tchaikovsky', 'Brahms', 'Beethoven', 'Prokofiev', 'Sh
 def named_work(direction):
     """(composer, title) in catalogue English when the request itself settles one of the works above, else None.
     These works exist, so a question from the model about them is not needed."""
-    found = set()
+    found, direction = set(), spelled_out(direction)
     for latin, (composer, numbers) in zip(_LATIN, _SHARED):
         if not re.search(composer, direction, re.I):
             continue
@@ -50,6 +49,7 @@ def named_work(direction):
 def work_choices(direction, genre=''):
     """(name, {work: request with that work written in}) when a composer and a number fit several works, else None.
     Which one is better known does not settle it (Jay): the listener says which work is meant."""
+    direction = spelled_out(direction)
     if _FORM.search(f'{direction} {genre}'):
         return None
     for composer, numbers in _SHARED:
@@ -97,19 +97,6 @@ def requested_count(direction):
     match = re.search(r'(?:음반|앨범|녹음|연주|버전|판본|후보|추천)\s*(?:을|를)?\s*([1-9]|[한두세네]|다섯|여섯|일곱|여덟|아홉)\s*(?:개|장|가지)(?![가-힣]*\s*(?:장르|분위기))|'
                       r'(?<![제\d가-힣])([1-9]|[한두세네]|다섯|여섯|일곱|여덟|아홉)\s*(?:장(?!르)|(?:개|가지)의?\s*(?:음반|앨범|녹음|연주|버전|판본|후보))', direction or '')
     return (_COUNTS.get(match[1] or match[2]) or int(match[1] or match[2])) if match else None
-
-
-_NOT_ASKED = r'말고|제외|빼고|외에|이외|대신|아닌|처럼|같은|비슷|좋아하|즐겨|들었|들어\s*봤|except|other than|besides|instead of|\blike\b'
-
-
-def asked_performers(direction):
-    """Surnames of the performers whose recording of a work is requested.
-    Empty when the text excludes, compares or only mentions somebody."""
-    if re.search(_NOT_ASKED, direction or '', re.I):
-        return set()
-    words = set(re.findall(r"[^\W\d_]+", (direction or '').lower()))
-    latin = {name.split()[-1].lower() for name in PERFORMERS.values() if not re.search('Phil|Orch', name)}
-    return performers_in(direction) | (latin & words)
 
 
 def without_count(summary):

@@ -476,6 +476,8 @@ def catalogue_recordings(composer, title):
                 # Relaxation tracks and recompositions carry the name of the work too, seldom on an album named for its composer.
                 or not names_composer(row.get('collectionName') or '', composer)
                 or re.search(r'recomposed|\bafter [A-Z]|\barr(?:\.|anged)|\bfor (?:guitar|ukulele|saxophone|sleep)|\bsingle$', f"{track} {row.get('collectionName')}", re.I)
+                # Names that budget reissues invented or misused, so the credit says nothing about who plays.
+                or re.search(r'Alberto Lizzio|Alfred Scholz|Henry Adolph', row['artistName'], re.I)
                 # An orchestral work by one player is an arrangement.
                 or not (re.search('Sonata|Quartet|Suite', title) or '|' in credit or ',' in row['artistName'])
                 or composer_credit(row['artistName'], row['artistName'], composer)):

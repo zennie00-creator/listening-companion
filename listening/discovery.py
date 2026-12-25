@@ -14,9 +14,9 @@ from .explanation import explain
 from .identity import catalogue_words, composer_key, edition_keys, performer_key, reference_work_keys, shared_edition, soloists, work_keys
 from .links import MusicError
 from .query import catalogue_english, composers_in
-from .requested import asked_performers, claims_session, named_work, only_names_work, recorded_span, requested_count, requested_years, supported_reason, undated_lead, without_count
+from .requested import claims_session, named_work, only_names_work, recorded_span, requested_count, requested_years, supported_reason, undated_lead, without_count
 from .store import now
-from .verify import asked_work, check_work, title_of
+from .verify import another_composer, asked_performers, asked_work, check_work, credited, title_of
 
 _EDITION = re.compile(r'(?:\s+[(\[]?(?:(?:19|20)\d\d|remaster(?:ed)?)[)\]]?)+\s*$', re.I)
 _NUMBERED = re.compile(r'\b(?:symphony|(?:piano |violin |cello )?concerto|(?:piano |violin |cello )?sonata|string quartet)\s+no[.]?\s*\d+\b', re.I)
@@ -236,11 +236,6 @@ def possible_sessions(accepted, rejected):
     return [entry for ident, entry in extra.items() if ident not in shown][:EACH]
 
 
-def credited(album, surnames):
-    words = set(catalogue_words(f"{album.get('artists') or ''} {album.get('matchedArtists') or ''}"))
-    return bool(words & surnames)
-
-
 def _finish(card, origin):
     """Attach the provider contract to a card from any route."""
     card = dict(card, catalogueOrigin=origin)
@@ -262,7 +257,7 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
     asked = asked_work(request['direction'])
     work = title_of(asked) if asked else None if guide else named_work(request['direction'])
     # Only a request for a work can be checked against a performer; elsewhere a name may just set the mood.
-    wanted = asked_performers(request['direction']) - set(catalogue_words(work[0])) if work else set()
+    wanted = asked_performers(request['direction']) - {asked[0].lower() if asked else ''} if work else set()
     performers = [music.normalize(s['artist']) for s in plan['searches'] if s['artist']]
     # The request names a work but no particular recording of it: any performance may be shown.
     open_work = bool(work and not broad and not wanted and not requested_years(request['direction']) and not claims_session(request['direction'])
@@ -282,7 +277,7 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
         """Compare each album with the request itself. Doubtful ones wait in 'aside'; wrong ones are dropped."""
         kept = []
         for album in found:
-            holds = check_work(album, asked) if asked else 'match'
+            holds = check_work(album, asked) if asked else 'other' if another_composer(album, request['direction']) else 'match'
             group = ensemble_verdict(album, ensemble, original.get('reason')) if ensemble else 'match'
             fault = ('another work' if holds == 'other' else 'another performer' if wanted and not credited(album, wanted)
                      else 'other ensemble' if group == 'mismatch' else '')
