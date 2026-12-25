@@ -32,7 +32,8 @@ def contains_name(text, name):
 _SPELLINGS = (('rachmaninoff', 'rachmaninov', 'rachmaninow', 'rakhmaninov'), ('tchaikovsky', 'tchaikowsky', 'tschaikowsky', 'chaikovsky'),
               ('prokofiev', 'prokofieff', 'prokofjew'), ('shostakovich', 'schostakowitsch', 'chostakovitch'),
               ('mussorgsky', 'moussorgsky', 'musorgsky'), ('scriabin', 'skriabin', 'skrjabin'), ('stravinsky', 'strawinsky'),
-              ('handel', 'haendel'))
+              ('handel', 'haendel'),
+              ('glazunov', 'glazounov', 'glasunow'), ('korsakov', 'korsakow', 'korsakoff'), ('schoenberg', 'schonberg'))
 
 
 def names_composer(text, composer):

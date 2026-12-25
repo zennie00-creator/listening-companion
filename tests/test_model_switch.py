@@ -158,6 +158,8 @@ class ScreenTests(unittest.TestCase):
         plan = dict(summary='', scope='work_comparison', searches=[dict(term='x', artist='Daniil Trifonov', reason='', basisIds=[])])
         cards, _ = self.discover(NEW, '라흐마니노프 피아노 협주곡 2번', plan, dict(searches=[], clarification='x'))
         self.assertEqual(['Rachmaninov: Piano Concertos'], cards)
+        # Whoever the request named, these cards were not checked against it.
+        self.assertIn('확인하지 않았습니다', self.result['plan']['summary'])
 
     def test_the_performer_in_the_term_does_not_hide_a_numbered_work(self):
         found = music.discover_album('Beethoven Symphony No. 9 Karajan', 'Herbert von Karajan', lambda q, p: [NINTH])

@@ -167,7 +167,8 @@ def find_recommendations(store, notes, api_key, model, request, more=False):
 
 
 def named_plan(work):
-    return dict(summary='요청하신 작품의 녹음을 카탈로그에서 직접 찾았습니다. AI의 청취 제안은 없습니다.', scope='work_comparison',
+    return dict(summary='요청하신 작품의 녹음을 카탈로그에서 직접 찾았습니다. AI의 청취 제안은 없습니다. '
+                        '요청에 적은 연주자나 다른 조건과 맞는지는 확인하지 않았습니다.', scope='work_comparison',
                 searches=[dict(term=' '.join(work), artist='', reason='', basisIds=[], named=work)] * 3)
 
 
@@ -320,7 +321,8 @@ def _find_recommendations(store, notes, api_key, model, request, more):
         discovery_event('named work looked up', work=' '.join(work))
         resolve(named_plan(work)['searches'])
         if albums:
-            plan = named_plan(work)
+            plan = dict(named_plan(work), summary='AI가 제안한 음반을 확인하지 못해 같은 작품의 녹음을 카탈로그에서 직접 찾았습니다. '
+                        '요청에 적은 연주자나 다른 조건과 맞는지는 확인하지 않았습니다.')
     if not albums and guide:
         albums = [dict(album, provider='Apple Music', country='US', userProvided=False) for album in guide.values()]
         plan = dict(plan, summary='요청에 언급된 작품을 수록한 참고 음반입니다. 발매본별 연주자와 감상 포인트를 비교해 보세요.')
