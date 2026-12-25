@@ -1,5 +1,6 @@
 """Provider-verified catalogue links; AI supplies search clues only."""
 import base64
+import threading
 import time
 import json
 import re
@@ -251,11 +252,11 @@ class CatalogueRefused(MusicError):
     """Apple did not answer. The same question often works moments later."""
 
 
-def apple_search(query, entity):
+def apple_search(query, entity, limit=0):
     import requests
     try:
         response = catalogue_get('https://itunes.apple.com/search',
-            params={'term': query[:160], 'entity': entity, 'limit': 32 if entity == 'song' else 16, 'country': 'us'}, timeout=discovery_timeout(15, 6))
+            params={'term': query[:160], 'entity': entity, 'limit': limit or (32 if entity == 'song' else 16), 'country': 'us'}, timeout=discovery_timeout(15, 6))
         response.raise_for_status()
         rows = response.json()
         if not isinstance(rows, dict) or not isinstance(rows.get('results'), list):
@@ -427,12 +428,16 @@ def work_tracks(term, artist, aliases, composer=''):
 def catalogue_recordings(composer, title):
     """Track-verified recordings of one named work, one for each set of performers."""
     albums, credits = {}, set()
-    for row in apple_search(f'{composer} {title}', 'song'):
+    for row in apple_search(f'{composer} {title}', 'song', 200):
+        if len(albums) == 2 * WIDE:
+            break
         track, credit = row.get('trackName') or '', performer_key(row.get('artistName') or '')
         if (row.get('kind') != 'song' or not contains_name(track, title) or not credit or credit in credits
                 or not names_composer(row.get('collectionName') or '', composer)
                 # An orchestral work by one player is an arrangement.
-                or not (re.search('Sonata|Quartet', title) or '|' in credit or ',' in row['artistName'])):
+                or not (re.search('Sonata|Quartet', title) or '|' in credit or ',' in row['artistName'])
+                # Remixes and sound libraries credit the composer in place of an orchestra.
+                or (names_composer(row['artistName'], composer) and not re.search(r'orch|phil|symphon|sinfoni|kapelle', row['artistName'], re.I))):
             continue
         album = apple_collection(row)
         if album and album['id'] not in albums:
@@ -443,23 +448,45 @@ def catalogue_recordings(composer, title):
     return collection_metadata(albums) if albums else []
 
 
+_BRAINZ_LOCK, _brainz_last = threading.Lock(), 0.0
+
+
+def brainz_turn():
+    """MusicBrainz allows one request a second from an address, whichever visitor asked."""
+    global _brainz_last
+    with _BRAINZ_LOCK:
+        wait = _brainz_last + 1.1 - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        _brainz_last = time.monotonic()
+
+
 def brainz_albums(query):
     import requests
     state = _DISCOVERY.get()
+    failed = MusicError('MusicBrainz에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.')
     if state and state['brainz_failed']:
-        raise MusicError('MusicBrainz에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.')
-    attempts = 1 if state else 3
+        raise failed
+    attempts = 2 if state else 3
     response = None
     try:
         for attempt in range(attempts):
-            response = catalogue_get('https://musicbrainz.org/ws/2/release/', params={'query': query, 'fmt': 'json', 'limit': 8},
-                headers={'User-Agent': 'ListeningCompanion/1.0 (https://github.com/zennie00-creator/listening-companion)'}, timeout=discovery_timeout(15, 5))
-            if response.status_code not in (429, 503) or attempt == attempts - 1:
+            brainz_turn()
+            # The recommendation still has to finish in time after a second try.
+            last = attempt == attempts - 1 or remaining_discovery_time() < 12
+            try:
+                response = catalogue_get('https://musicbrainz.org/ws/2/release/', params={'query': query, 'fmt': 'json', 'limit': 8},
+                    headers={'User-Agent': 'ListeningCompanion/1.0 (https://github.com/zennie00-creator/listening-companion)'}, timeout=discovery_timeout(15, 5))
+            except requests.ConnectionError as error:
+                if last or isinstance(error, requests.Timeout):
+                    raise
+                continue
+            if response.status_code not in (429, 503) or last:
                 break
             delay = response.headers.get('Retry-After', '')
             if delay and (not delay.isdecimal() or int(delay) > 5):
                 break
-            time.sleep(max(1 + attempt, int(delay or 0)))
+            time.sleep(int(delay or 0))
         response.raise_for_status()
         rows = response.json().get('releases', [])
         discovery_event('MusicBrainz rows', count=len(rows))
@@ -468,7 +495,7 @@ def brainz_albums(query):
             state['brainz_failed'] = True
         if response is not None and response.status_code == 503:
             raise MusicError('MusicBrainz 일시 장애 (HTTP 503). 이 공급자의 후보 확인을 보류합니다.') from None
-        raise MusicError('MusicBrainz에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.') from None
+        raise failed from None
     result = []
     for row in rows:
         record_id = row.get('id', '')
@@ -705,14 +732,14 @@ def discover_album(title, artist, lookup):
         elif normalize(parts[0]) == normalize(artist):
             title = parts[1]
     query = f'{title} {artist}'
-    error = None
+    errors = []
     for provider in ('Apple Music', 'MusicBrainz'):
         try:
             if provider == 'MusicBrainz':
                 query = f'release:{json.dumps(title, ensure_ascii=False)} AND artist:{json.dumps(artist, ensure_ascii=False)}'
             rows = lookup(query, provider)
         except MusicError as exc:
-            error = error or exc
+            errors.append(exc)
             continue
         def named(name):
             return [row for row in rows if contains_name(row['title'], name) and contains_name(row['artists'], artist)
@@ -730,8 +757,10 @@ def discover_album(title, artist, lookup):
                 catalogue_words(row['artists'])[:len(credit)] != credit,
                 not contains_name(row['title'].split('(')[0], title),
             ))]
-    if error:
-        raise error
+    if errors:
+        # Name every catalogue that failed: a second failure must not hide the first.
+        # The type of the first decides whether the question is asked again.
+        raise type(errors[0])(' '.join(str(e) for e in errors))
     return []
 
 

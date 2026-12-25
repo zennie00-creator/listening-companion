@@ -242,10 +242,11 @@ def discover(store, notes, api_key, model):
         goals = st.multiselect('오늘의 청취 경험', GOALS)
         use_history = st.checkbox('내 감상·취향 원문을 AI 검색 조건에 반영', value=False)
         include_heard = st.checkbox('이미 들은 음반도 포함', value=False)
-        save_direction = st.checkbox('이번 요청을 감상 방향으로 저장', value=True)
+        save_direction = st.checkbox('이번 요청 문장을 내 기록에 남기기', value=False)
         submitted = st.form_submit_button('나를 위한 음반 발견하기', type='primary')
     request = {'direction': direction, 'genre': genre, 'goals': goals, 'use_history': use_history, 'include_heard': include_heard, 'save_direction': save_direction}
-    st.caption('감상 방향 저장을 끄면 음반 추천만 확인할 수 있습니다. 들은 사실과 좋아하는 취향은 구분합니다.')
+    st.caption('기록에 남기면 위에 적은 문장이 나의 최근 기록에 저장됩니다. 끄더라도 추천 결과는 같습니다. '
+               '저장한 기록은 "내 감상·취향 원문을 AI 검색 조건에 반영"을 켰을 때만 AI에 보냅니다.')
     if submitted:
         try:
             with st.spinner('오늘의 요청을 해석하고 실제 카탈로그에서 찾고 있습니다…'):
@@ -255,6 +256,8 @@ def discover(store, notes, api_key, model):
             st.error(str(error))
     if st.session_state.get('discovery_trace'):
         with st.expander('검색 과정 확인'):
+            for error in (st.session_state.get('recommendations') or {}).get('errors', []):
+                st.caption(error)
             st.json(st.session_state['discovery_trace'])
     result = st.session_state.get('recommendations')
     if result:
@@ -267,8 +270,8 @@ def discover(store, notes, api_key, model):
         repeats = result.get('diagnostics', {}).get('rejected', {}).get('session unknown', 0)
         if repeats:
             st.caption(f'같은 연주자의 같은 작품 {repeats}장은 녹음 시기를 확인하지 못해 별개의 녹음으로 세지 않았습니다. 재발매일 수 있습니다.')
-        for error in result['errors']:
-            st.warning(error)
+        if result['errors'] and not result['albums']:
+            st.warning('검색의 일부 단계를 끝내지 못해 확인하지 못한 후보가 있습니다. 잠시 후 다시 시도해 주세요. 자세한 내용은 검색 과정 확인에 있습니다.')
         if result['plan'].get('clarification'):
             asked = result['request']
             found = None if result.get('direction') else work_choices(asked['direction'], asked['genre'])
@@ -289,10 +292,15 @@ def discover(store, notes, api_key, model):
             st.info('앞서 표시한 후보를 제외하고 새로운 음반을 확인하지 못했습니다.')
         elif not result['albums']:
             st.info('이번 검색에서 맞는 음반을 확인하지 못했습니다. 음반이 존재하지 않는다는 뜻은 아닙니다.')
+        elif result.get('diagnostics', {}).get('open_work') and len(result['albums']) < result['diagnostics']['limit']:
+            st.caption(f"서로 다른 연주로 확인한 음반은 {len(result['albums'])}장입니다. " + (
+                '카탈로그가 일부 조회에 응답하지 않아 더 찾지 못했습니다.' if result['errors'] else
+                '카탈로그 검색 결과에서 연주자나 작품을 확인하지 못한 음반과, 같은 연주로 보이는 음반은 뺐습니다.'))
         elif len(result['albums']) < 3:
             st.caption('현재 조건에서 확인한 후보만 표시합니다. 확인되지 않은 후보로 개수를 채우지 않습니다.')
-        groups = {'close': '요청에 가까운 음악', 'step': '한 걸음 더', 'new': '새로운 방향'}
-        if any(a.get('direction') for a in result['albums']):
+        groups = {'close': '요청에 가까운 음악', 'step': '한 걸음 더', 'new': '새로운 방향',
+                  'pick': 'AI 추천', 'other': '같은 곡의 다른 연주'}
+        if any(a.get('direction') in ('close', 'step', 'new') for a in result['albums']):
             st.caption('방향은 ' + ('이번 요청과 반영에 동의한 내 기록' if result.get('personalized') else '이번 요청만')
                        + '을 바탕으로 AI가 나눈 제안입니다.')
         order = [*groups, None]
@@ -301,6 +309,8 @@ def discover(store, notes, api_key, model):
             if album.get('direction') != heading:
                 heading = album.get('direction')
                 st.markdown('#### ' + groups.get(heading, '그 밖의 후보'))
+                if heading == 'other':
+                    st.caption('AI가 고른 음반이 아니라 카탈로그에서 직접 찾았습니다. 수록곡은 확인했지만, 요청의 다른 조건과 맞는지는 확인하지 않았습니다.')
             render_candidate(album, 'recommend_' + album['id'])
             if album.get('basisIds'):
                 with st.expander('추천에 참고한 내 원문'):

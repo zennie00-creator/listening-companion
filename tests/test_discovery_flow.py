@@ -189,12 +189,15 @@ class DiscoveryFlow(unittest.TestCase):
         # A refused lead is asked once more, after the others, and then reported once.
         self.assertEqual([c.args[0] for c in catalogue.call_args_list], ['First','Bad','Bad2','Bad','Bad2'])
         self.assertEqual(app.session_state['recommendations']['errors'], ['catalogue failure'])
+        # With an album on screen, a failed catalogue is a detail, not a warning.
+        self.assertEqual([], [w.value for w in app.warning])
+        self.assertIn('catalogue failure', [c.value for c in app.caption])
         self.assertEqual(len(app.session_state['recommendations']['albums']),1)
 
-    def test_discovery_only_mode_does_not_save_direction(self):
+    def test_request_is_saved_only_when_chosen(self):
         original = self.store.save('note', dict(content='기존 합성 기록'))
         app=self.start()
-        next(w for w in app.checkbox if w.label=='이번 요청을 감상 방향으로 저장').uncheck()
+        self.assertFalse(next(w for w in app.checkbox if w.label=='이번 요청 문장을 내 기록에 남기기').value)
         with patch('listening.music.ai_json', return_value={'searches':[dict(term='Jupiter',artist='Mackerras',option=1)]}):
             self.submit(app,'Mozart Jupiter album recommended by audiophiles','클래식')
         self.assertTrue(app.session_state['recommendations']['albums'])
@@ -207,7 +210,7 @@ class DiscoveryFlow(unittest.TestCase):
         first=broad_editorial_fallback(request,'클래식',[],plan)[0]
         original=self.store.save('note',dict(content='합성 기청취',albumId='itunes-us-'+first['id'],albumTitle=first['title'],albumArtists=first['artists']))
         app=self.start()
-        next(w for w in app.checkbox if w.label=='이번 요청을 감상 방향으로 저장').uncheck()
+        next(w for w in app.checkbox if w.label=='이번 요청 문장을 내 기록에 남기기').uncheck()
         with patch('listening.music.ai_json',return_value=plan), patch('listening.music.discover_album',return_value=[]):
             self.submit(app,request,'클래식')
         result=app.session_state['recommendations']

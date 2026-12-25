@@ -104,7 +104,7 @@ class ScreenTests(unittest.TestCase):
                 patch('listening.music.ai_json', side_effect=list(plans)) as ai, \
                 patch('listening.music.apple_albums', side_effect=lambda q: [a for a in albums if a['title'] in q]), \
                 patch('listening.music.brainz_albums', return_value=[]), \
-                patch('listening.music.apple_search', side_effect=lambda q, entity: self.songs or songs), \
+                patch('listening.music.apple_search', side_effect=lambda q, entity, limit=0: self.songs or songs), \
                 patch('listening.music.collection_metadata', side_effect=lambda found: list(found.values())):
             app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / 'streamlit_app.py'), default_timeout=30).run()
             next(w for w in app.text_area if w.label == '오늘 듣고 싶은 음악').set_value(request)
@@ -152,7 +152,7 @@ class ScreenTests(unittest.TestCase):
         # The chosen work also holds for the next round, and the typed request stays as it was.
         self.assertTrue(all('라흐마니노프 피아노 협주곡 2번 추천해줘' in text for text in asked), asked)
         self.assertEqual('라흐마니노프 2번 추천해줘', self.result['request']['direction'])
-        self.assertEqual(['라흐마니노프 2번 추천해줘'], [n['content'] for n in self.notes if n['kind'] == '감상 방향'])
+        self.assertEqual([], self.notes)
 
     def test_named_work_is_searched(self):
         self.rows = {'Rachmaninoff: Symphony No. 2': 'André Previn', 'Rachmaninoff: Piano Concerto No. 2': 'Sviatoslav Richter'}
@@ -177,6 +177,48 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual((['Rachmaninoff: Album 1', 'Rachmaninoff: Album 3'], 1), (cards, len(asked)))
         self.assertEqual([], self.discover(NEW, '모차르트 교향곡 99번의 특정 녹음.', ask)[0])
         self.assertTrue(self.result['plan']['clarification'])
+
+    def song(self, ident, artist, title='Rachmaninoff: Piano Concertos Nos. 2 & 3', date='1990-01-01'):
+        return dict(kind='song', trackName='Piano Concerto No. 2 in C Minor, Op. 18: I. Moderato', collectionId=ident,
+                    collectionName=title, artistName=artist, releaseDate=date)
+
+    def test_a_named_work_is_found_on_a_combined_album_and_filled_with_other_performances(self):
+        self.songs = [self.song(1, 'Yuja Wang & Los Angeles Philharmonic'), self.song(2, 'Vladimir Ashkenazy & London Symphony'),
+                      self.song(3, 'Krystian Zimerman & Boston Symphony'), self.song(4, 'Lang Lang & Mariinsky Orchestra'),
+                      self.song(5, 'Yuja Wang & Verbier Festival Orchestra', 'Rachmaninoff: Live')]
+        # What gpt-4.1-mini sent in production: no workAliases, and a count in the summary.
+        plan = dict(summary='라흐마니노프 피아노 협주곡 2번의 추천 앨범 3가지입니다.', scope='work_comparison', searches=[
+            dict(term='Rachmaninoff: Piano Concerto No. 2', artist='Vladimir Ashkenazy', reason='', basisIds=[])])
+        for model in (OLD, NEW):
+            self.discover(model, '라흐마니노프 피아노 협주곡 2번', plan, dict(searches=[], clarification='x'))
+            albums = self.result['albums']
+            # Two entries share a soloist, so one of them is left out.
+            self.assertEqual(4, len(albums))
+            self.assertIn('Ashkenazy', albums[0]['matchedArtists'])
+            self.assertEqual(['pick', 'other', 'other', 'other'], [a.get('direction') for a in albums])
+            self.assertNotIn('3가지', self.result['plan']['summary'])
+            self.assertIn('4장', self.result['plan']['summary'])
+            self.assertTrue(any('확인한 음반은 4장' in c for c in self.captions))
+
+    def test_a_request_for_one_performer_is_not_filled_with_others(self):
+        self.songs = [self.song(1, 'Yuja Wang & Los Angeles Philharmonic'), self.song(2, 'Vladimir Ashkenazy & London Symphony')]
+        lead = dict(term='Rachmaninoff Piano Concerto No. 2', artist='Vladimir Ashkenazy', reason='', basisIds=[])
+        for scope, leads in (('artist_focus', [lead]), ('work_comparison', [lead, lead])):
+            plan = dict(summary='', scope=scope, searches=leads)
+            self.discover(OLD, '아쉬케나지의 라흐마니노프 피아노 협주곡 2번', plan, dict(searches=[], clarification='x'))
+            self.assertEqual(1, len(self.result['albums']), scope)
+
+    def test_a_remix_credited_to_the_composer_is_not_a_recording_of_the_work(self):
+        rows = [self.song(1, 'CJ MAR & Sergei Rachmaninoff'), self.song(2, 'Sergei Rachmaninoff & Philadelphia Orchestra')]
+        with patch('listening.music.apple_search', return_value=rows), \
+                patch('listening.music.collection_metadata', side_effect=lambda found: list(found.values())):
+            self.assertEqual(['itunes-us-2'], [a['id'] for a in music.catalogue_recordings('Rachmaninoff', 'Piano Concerto No. 2')])
+
+    def test_both_failing_catalogues_are_named(self):
+        def lookup(query, provider):
+            raise MusicError(provider + ' 실패')
+        with self.assertRaisesRegex(MusicError, 'Apple Music 실패 MusicBrainz 실패'):
+            music.discover_album('x', 'y', lookup)
 
     def test_a_named_work_is_looked_up_when_no_proposed_performer_is_found(self):
         self.songs = [dict(kind='song', trackName='Piano Concerto No. 2 in C Minor, Op. 18: I. Moderato', collectionId=7,
