@@ -28,6 +28,14 @@ def contains_name(text, name):
     return bool(phrase) and f' {phrase} ' in (' ' + ' '.join(catalogue_words(text)) + ' ')
 
 
+def recorded_year(album):
+    """Accept explicit performance dates in catalogue text, never a release/remaster year."""
+    text = ' '.join(album.get(field) or '' for field in ('matchedTrack', 'title'))
+    years = set(re.findall(r'\b(?:recorded(?: live)?(?: in)?|live recording(?: from)?)'
+                           r'\s*[:,-]?\s*((?:19|20)\d{2})\b', text, re.I))
+    return years.pop() if len(years) == 1 else ''
+
+
 def edition_keys(album):
     """Conservative aliases for a release or a movement with the same credits."""
     title = album.get('title') or ''
@@ -38,6 +46,9 @@ def edition_keys(album):
     performers = normalize(album.get('matchedArtists') or album.get('artists') or '')
     if track and performers:
         keys.add('work/' + performers + '/' + normalize(track))
+    year = recorded_year(album)
+    if year:
+        keys = {key + '/recorded/' + year for key in keys}
     return keys
 
 

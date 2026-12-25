@@ -103,7 +103,7 @@ def run(case, live, profile=None, personalized=False):
         result = app.session_state['recommendations'] if 'recommendations' in app.session_state else {}
         return dict(case=case, elapsed=round(time.monotonic()-started, 2),
                     trace=app.session_state['discovery_trace'] if 'discovery_trace' in app.session_state else [], profile=profile, personalized=personalized, model='live' if live else 'fixture', errors=[w.value for w in [*app.error,*app.exception,*app.warning]],
-                    info=[result['plan']['summary']] if result else [], cards=[{k:a.get(k) for k in ('id','title','artists','matchedTrack','matchedArtists','url','artwork','country','reason','basisIds','sourceNote','sources','releaseDate','catalogueOrigin','referenceOnly','recordingEvidence','listeningPoint')} for a in result.get('albums',[])])
+                    info=[result['plan']['summary']] if result else [], cards=[{k:a.get(k) for k in ('metadata','provider','id','title','artists','matchedTrack','matchedArtists','url','artwork','country','reason','basisIds','sourceNote','sources','releaseDate','catalogueOrigin','referenceOnly','recordingEvidence','listeningPoint')} for a in result.get('albums',[])])
 
 
 def failures(result):
