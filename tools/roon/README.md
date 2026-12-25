@@ -53,6 +53,18 @@ npm start -- "Mahler Symphony No. 2" "청음실" --also "말러 교향곡 2번" 
 | `incomplete` | 읽는 중 실패하여 일부만 확인 |
 | `timeout` / `provider_error` / `error` | 8초 무응답 / SDK 오류 / Roon이 오류 메시지를 표시 |
 
+## 추천 음반과 표시 이름 대조
+
+2026-12-25 실측(PR #20의 비교 도구 `7070118`): 고정된 Apple 추천 6장 가운데 제목이 같은 것은 5장, 제목과 연주자가 모두 같은 것은 0장이었습니다. 제목이 같다는 것은 같은 녹음이라는 뜻이 아닙니다.
+
+0장의 원인은 저장한 파일로 로컬에서 확인합니다. Roon에 접속하지 않으며 제목·이름·식별자 없이 건수만 출력합니다.
+
+```sh
+python3 tools/roon/credit_gap.py <고정 추천 결과.jsonl> ~/roon-probe.jsonl --case "mahler=Mahler Symphony No. 2" --case sound-multilingual
+```
+
+`cards_matched`는 느슨해지는 순서입니다: 현재 규칙 → `[[번호|이름]]` 링크 표기 제거 → 이름 표기 차이 → 한쪽이 이름을 덜 표시 → 같은 인물만 공유. `exactly_one`이 아니면 후보가 여러 개라 특정할 수 없습니다. 느슨한 규칙의 일치는 원인 진단용이며 같은 녹음의 근거가 아닙니다.
+
 ## 해석의 한계
 
 - `item_key`는 검색 세션 안에서만 쓰는 임시 값입니다. 저장하거나 음반 ID로 쓰지 마세요.
