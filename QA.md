@@ -83,20 +83,38 @@ python -m scripts.qa_storefronts results.jsonl
 
 운영 화면은 앱 비밀번호 단계까지 확인했다. 실제 모델 테스트는 기존 승인 키가 연결된 격리 환경에서 위의 `--live-ai` 명령으로 진행한다. 운영 화면에서 수동으로 비교할 때는 ‘이번 요청을 감상 방향으로 저장’과 개인 원문 반영을 끈다. 이 버전에서는 ‘검색 과정 확인’과 ‘이번 카탈로그 조회’ 건수가 보인다. 이 표시만으로 정확한 배포 커밋을 단정할 수는 없다.
 
+### 한글 요청의 카탈로그 표기
+
+`listening/query.py`의 표에 있는 작곡가·연주자·작품명은 정식 영문 표기로 바꿔 검색한다. 한글 단어가 하나라도 표에 없으면 바꾸지 않고 원문으로 한 번만 검색한다. 추천 경로에서는 AI 계획이 준 `catalogueArtist`도 사용한다. 한국 음악 전용 처리는 없다.
+
+직접 검색은 영문 표기를 먼저 보내고 결과가 0건일 때만 원문을 다시 보낸다. 화면에 실제로 보낸 표기를 표시한다. Roon 어댑터도 `search_terms()`를 사용한다.
+
+### 녹음 시기 판정
+
+| 표시 | 근거 | 별개 녹음으로 계산 |
+|---|---|---|
+| 녹음 시기 · 연도 | 카탈로그 제목의 Recorded·Live 표기, 또는 같은 발매본·작품의 날짜가 있는 참고 자료 | 예 |
+| 별개 녹음인지 미확인 | 같은 연주자·같은 작품이며 카탈로그의 수록곡 발매 연도만 다름 | 아니요 |
+| 녹음 시기 미확인 | 위 근거 없음 | 같은 연주자끼리는 아니요 |
+
+발매 연도와 리마스터 연도는 녹음 시기로 쓰지 않는다. `karajan-nine`을 채점할 때 '미확인' 카드는 디스코그래피로 대조하기 전까지 별개 녹음으로 세지 않는다.
+
 ### Roon 증거의 로컬 A/B
 
-읽기 전용 PoC 브랜치의 tools/roon/README.md에 따라 개발용 Mac에서 승인하세요. 로컬 저장에 동의한 경우에만 해당 폴더에서 다음을 실행하세요. 터미널에는 목록 선택이 필요하므로 tee로 로컬 사본을 만듭니다.
+읽기 전용 PoC 브랜치의 `tools/roon/README.md`에 따라 개발용 Mac에서 승인한다. 로컬 저장에 동의한 경우에만 표준 출력을 파일로 남긴다. 구역 이름은 비교에 필요하지 않다.
 
 ```sh
 umask 077
-node probe.js "Mahler Symphony No. 2" "청음실" | tee ~/roon-probe.jsonl
+node probe.js "Mahler Symphony No. 2" --also "Beethoven Symphony No. 4" --also "Stravinsky Firebird" > ~/roon-probe.jsonl
 ```
 
-추천 엔진 브랜치 루트에서 같은 검색 결과를 고정한 뒤 비교합니다. 앨범 목록 제목은 실제 표시값을 입력하세요.
+이 브랜치 루트에서 고정한 추천 결과와 비교한다. Python 표준 라이브러리만 사용한다.
 
 ```sh
-python -m scripts.qa_discovery sound-multilingual > /tmp/discovery.jsonl
-python -m scripts.qa_roon /tmp/discovery.jsonl ~/roon-probe.jsonl --case sound-multilingual --album-list "Albums"
+python3 -m scripts.qa_roon tests/fixtures/discovery-2026-12-25.jsonl ~/roon-probe.jsonl --case mahler --album-list "Albums" --query "Mahler Symphony No. 2" --counts
+python3 -m scripts.qa_roon tests/fixtures/discovery-2026-12-25.jsonl ~/roon-probe.jsonl --case sound-multilingual --album-list "Albums" --counts
 ```
 
-OFF/ON은 같은 요청·후보·순위를 사용합니다. 앨범 제목과 표시 크레디트가 양쪽에서 유일하게 대응할 때만 로컬 표시 일치를 표시합니다. 해당 판본·소장·취향·음질의 증거로 쓰지 않습니다. 실제 필드와 일치율을 독립 확인한 뒤 추천 순위 반영을 검토하세요. 파일은 로컬에서만 검토하고 종료 후 삭제할 수 있습니다.
+`--counts`는 개수만 출력하므로 공유할 수 있다. 빼면 제목과 식별자가 로컬 터미널에 나온다. 여러 검색어와 경로에서 반복된 앨범은 하나로 센다. 고정 파일은 2026-12-25 미국 Apple 카탈로그의 공개 메타데이터이며 개인 기록이 없다.
+
+앨범 제목과 표시 크레디트가 양쪽에서 유일하게 대응할 때만 표시 일치로 센다. `fewer_names_matches`는 제목이 같고 한쪽이 이름을 덜 적었으며, 공통 이름에 사람이 있고 후보가 하나뿐인 약한 대응이다. 둘을 합산하지 않는다. 이 규칙은 카드 6장을 보고 정했으므로 일반적인 일치율로 쓰지 않는다. 해당 판본·소장·취향·음질의 증거로 쓰지 않는다. 이 비교는 순위를 바꾸지 않으므로 추천 품질 개선의 증거도 아니다. 실제 필드와 일치율을 확인한 뒤 추천 순위 반영을 검토한다. 파일은 종료 후 삭제할 수 있다.

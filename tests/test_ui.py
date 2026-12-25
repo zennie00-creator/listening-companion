@@ -53,6 +53,20 @@ class UITests(unittest.TestCase):
         self.assertEqual(len([w for w in at.button if w.label == '이 음반으로 감상 남기기']), 3)
         self.assertFalse(any('맞는 음반을 확인하지 못' in w.value for w in at.info))
 
+    def test_direct_korean_search_uses_catalogue_spelling_then_original(self):
+        row = dict(id='itunes-us-1', title='Mahler: Symphony No. 2', artists='Gilbert Kaplan', provider='Apple Music',
+                   url='https://music.apple.com/us/album/1', country='US')
+        # Different queries, because direct searches are cached between runs.
+        for replies, terms, typed in [([[row]], ['Mahler Symphony No. 2'], '말러 교향곡 2번'),
+                                      ([[], [row]], ['Brahms Symphony No. 4', '브람스 교향곡 4번'], '브람스 교향곡 4번')]:
+            at = self.AppTest.from_file(self.path, default_timeout=30).run()
+            with patch('listening.music.apple_albums', side_effect=replies) as lookup:
+                next(w for w in at.text_input if w.label == '음반명 · 작품 · 아티스트').set_value(typed)
+                next(w for w in at.button if w.label == '음반 검색').click().run()
+            self.assertFalse(at.exception)
+            self.assertEqual([c.args[0] for c in lookup.call_args_list], terms)
+            self.assertEqual(any('카탈로그 표기로 검색' in w.value for w in at.caption), len(terms) == 1)
+
     def test_empty_personalized_catalogue_search_uses_eligible_work_recordings(self):
         direction = 'Mozart Jupiter album recommended by audiophiles'
         search = {'term': 'Mozart K 551', 'artist': '다른 연주자', 'workAliases': ['K 551']}

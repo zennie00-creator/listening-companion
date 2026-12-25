@@ -1,0 +1,67 @@
+"""Explain an already selected card: verified facts, listening suggestion, unknowns.
+
+The plan's reason was written before any catalogue lookup, so it is checked against
+the verified track here and never promoted to a fact."""
+import re
+from . import music
+
+_VERDICT = re.compile(r'최고|탁월|우수|뛰어난|극찬|훌륭|명확하게\s*들리|잘\s*들리|\b(?:best|excellent|superb|outstanding)\b', re.I)
+_SOUND = re.compile(r'음질|녹음|음향|사운드|마스터|잔향|해상도|\b(?:recording|sound|mastering)\b', re.I)
+_ROMAN = {'i': 1, 'ii': 2, 'iii': 3, 'iv': 4, 'v': 5, 'vi': 6}
+
+
+def _supported(reason):
+    """Drop sentences that rate a recording. No one has listened to this release."""
+    sentences = re.split(r'(?<=[.!?。])\s+', (reason or '').strip())
+    return ' '.join(s for s in sentences if not (_VERDICT.search(s) and _SOUND.search(s)))
+
+
+def _other_work(reason, track):
+    named = set(re.findall(r'(?:교향곡|협주곡|소나타|사중주)\s*(?:제\s*)?(\d+)\s*번', reason))
+    actual = set(re.findall(r'\b(?:symphony|concerto|sonata|quartet)\s+no[.]?\s*(\d+)', track, re.I))
+    return bool(named and actual and not named & actual)
+
+
+def _movement(reason, track):
+    """'confirmed' if the cue's movement is the verified track, else 'unconfirmed'."""
+    named = {int(n) for n in re.findall(r'(\d+)\s*악장', reason)}
+    if not named:
+        return ''
+    numeral = re.search(r':\s*([ivIV]{1,3})\s*[.:]', track)
+    return 'confirmed' if numeral and _ROMAN.get(numeral[1].lower()) in named else 'unconfirmed'
+
+
+def explain(album, reason, audio, orchestral):
+    """Return the card fields for one selected album without changing its identity."""
+    track = album.get('matchedTrack') or ''
+    text = music.listening_cue(reason) if audio else _supported(reason)
+    if text and _other_work(text, track):
+        music.discovery_event('listening cue names another work', id=album['id'])
+        text = ''
+    card = dict(album, reason=text)
+    evidence = album.get('recordingEvidence') or (music.recording_evidence(album) if audio else None)
+    covers = music.evidence_covers_track(album, evidence) if evidence else None
+    if audio:
+        card['soundRequested'] = True
+        if track and not card.get('listeningPoint'):
+            card['listeningPoint'] = '청취 실험 · ' + music.track_experiment(track, orchestral)
+        if evidence:
+            card['recordingEvidence'] = evidence
+
+    facts = [dict(kind='release', value=album['title'], source=album.get('provider', ''))]
+    if track:
+        facts.append(dict(kind='track', value=track, source=album.get('provider', '')))
+    if album.get('recordedYear'):
+        facts.append(dict(kind='session', value=album['recordedYear'], source=album['recordedBasis']))
+    unverified = [] if album.get('recordedYear') else ['session']
+    if evidence and covers is not False:
+        facts.append(dict(kind='review', value=evidence.get('work', ''),
+                          source=', '.join(s['title'] for s in evidence.get('sources', []))))
+    elif audio and not album.get('sourceNote'):
+        unverified.append('sound')
+    card['explanation'] = dict(
+        facts=facts,
+        suggestion=dict(text=text, origin='ai', movement=_movement(text, track)) if text else
+        dict(text=card.get('listeningPoint', ''), origin='rule' if track else 'reference', movement=''),
+        review_covers_track=covers, unverified=unverified + ['playback'])
+    return card

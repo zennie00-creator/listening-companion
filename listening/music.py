@@ -3,57 +3,27 @@ import base64
 import time
 import json
 import re
-import unicodedata
 from contextlib import contextmanager
 from contextvars import ContextVar
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit, urlencode
 
 
 from .experience import album_identity
+from .identity import (catalogue_words, composer_key, contains_name, edition_keys, normalize, performer_key,
+                       recorded_year, reference_work_keys, work_keys)
 from .links import MusicError, manual_album
+from .query import catalogue_english
 
 
-def normalize(text):
-    return ''.join(c for c in unicodedata.normalize('NFKD', text).casefold() if c.isalnum())
-
-
-def catalogue_words(text):
-    folded = ''.join(c for c in unicodedata.normalize('NFKD', text.casefold()) if not unicodedata.combining(c))
-    return re.findall(r'[^\W\d_]+|\d+', folded)
-
-
-def contains_name(text, name):
-    phrase = ' '.join(catalogue_words(name))
-    return bool(phrase) and f' {phrase} ' in (' ' + ' '.join(catalogue_words(text)) + ' ')
-
-
-def recorded_year(album):
-    """Accept explicit performance dates in catalogue text, never a release/remaster year."""
-    text = ' '.join(album.get(field) or '' for field in ('matchedTrack', 'title'))
-    years = set(re.findall(r'\b(?:recorded(?: live)?(?: in)?|live recording(?: from)?)'
-                           r'\s*[:,-]?\s*((?:19|20)\d{2})\b', text, re.I))
-    return years.pop() if len(years) == 1 else ''
-
-
-def edition_keys(album):
-    """Conservative aliases for a release or a movement with the same credits."""
-    title = album.get('title') or ''
-    title = re.sub(r'\s*[\[(][^()\[\]]*(?:remaster(?:ed)?|edition|deluxe|mix)\b[^()\[\]]*[\])]', '', title, flags=re.I)
-    credit = normalize(album.get('artists') or '')
-    keys = {'album/' + credit + '/' + normalize(title)} if credit and title else set()
-    track = (album.get('matchedTrack') or '').split(':')[0]
-    performers = normalize(album.get('matchedArtists') or album.get('artists') or '')
-    if track and performers:
-        keys.add('work/' + performers + '/' + normalize(track))
-    year = recorded_year(album)
-    if year:
-        keys = {key + '/recorded/' + year for key in keys}
-    return keys
+@lru_cache(maxsize=None)
+def _data(name):
+    return (Path(__file__).resolve().parents[1] / 'data' / name).read_text()
 
 
 def recording_options(direction, exclude):
-    guides = json.loads((Path(__file__).resolve().parents[1] / 'data/recording-guides.json').read_text())
+    guides = json.loads(_data('recording-guides.json'))
     return [album for guide in guides if any(normalize(alias) in normalize(direction) for alias in guide['aliases'])
             for album in guide['recordings'] if album_identity(album['id']) not in exclude]
 
@@ -123,10 +93,6 @@ def broad_discovery(direction, plan):
     return len({normalize(s.get('albumTitle') or s.get('term', '')) for s in searches}) > 1
 
 
-def performer_key(credit):
-    return '|'.join(sorted(filter(None, (normalize(part) for part in re.split(r'\s*(?:&|;|/|\band\b)\s*', credit or '', flags=re.I)))))
-
-
 def varied_searches(searches, broad):
     if not broad:
         return searches
@@ -134,11 +100,8 @@ def varied_searches(searches, broad):
     seen_artists, seen_works = set(), set()
     for search in searches:
         artist = normalize(search.get('artist', ''))
-        aliases = search.get('workAliases', [])
-        if aliases and search.get('composer'):
-            works = {(normalize(search['composer']), normalize(alias)) for alias in aliases}
-        else:
-            works = {('', normalize(search.get('albumTitle') or search['term']))}
+        composer, aliases = classical_work(search)
+        works = work_keys(composer, aliases or [search.get('albumTitle') or search['term']])
         if artist and artist not in seen_artists and not works.intersection(seen_works):
             selected.append(search)
             seen_artists.add(artist)
@@ -167,7 +130,7 @@ def editorial_options(direction, genre, goals):
     """Metadata-only leads, from an already reviewed local catalogue."""
     if not sound_requested(direction, goals):
         return []
-    items = json.loads((Path(__file__).resolve().parents[1] / 'data/curated-albums.json').read_text())
+    items = json.loads(_data('curated-albums.json'))
     orchestral = any(normalize(word) in normalize(direction + ' ' + genre) for word in ('관현악', '대편성', 'orchestra', 'orchestral'))
     if orchestral:
         items = [item for item in items if '교향곡' in item.get('work', '')]
@@ -199,7 +162,7 @@ def editorial_candidate(item):
             'artwork': arturl, 'provider': 'Apple Music', 'country': cat.get('storefront', '').upper(),
             'userProvided': False, 'referenceOnly': True, 'catalogueCheckedAt': cat.get('checkedAt', ''),
             'referenceWork': item['work'], 'soundRequested': True,
-            'recordingEvidence': {k: item[k] for k in ('work', 'sound', 'sources') if k in item},
+            'recordingEvidence': {k: item[k] for k in ('work', 'sound', 'sources', 'recorded', 'release') if k in item},
             'listeningPoint': (points[0].get('where','') + ' · ' + points[0].get('question','')) if points else ''}
 
 
@@ -237,14 +200,38 @@ def recording_evidence(album):
     ident = album_identity(album.get('id'))
     if not ident:
         return None
-    items = json.loads((Path(__file__).resolve().parents[1] / 'data/curated-albums.json').read_text())
+    items = json.loads(_data('curated-albums.json'))
     for item in items:
         url = (item.get('catalogue') or {}).get('url', '')
         if urlsplit(url).hostname != 'music.apple.com':
             continue
         if album_identity('itunes-us-' + urlsplit(url).path.rstrip('/').split('/')[-1]) == ident:
-            return {k: item[k] for k in ('work', 'sound', 'sources') if k in item}
+            return {k: item[k] for k in ('work', 'sound', 'sources', 'recorded', 'release') if k in item}
     return None
+
+
+def evidence_covers_track(album, evidence):
+    """True or False when both sides name a work, None when that cannot be compared."""
+    reviewed = reference_work_keys(evidence.get('work', ''))
+    if not reviewed or not album.get('matchedTrack'):
+        return None
+    composer = album.get('verifiedComposer') or next(iter(reviewed))[0]
+    return bool(reviewed & work_keys(composer, [album['matchedTrack']]))
+
+
+def session_year(album):
+    """Return (year, basis). The year stays empty unless catalogue text or a dated
+    reference for this exact release and work states when it was recorded."""
+    year = recorded_year(album)
+    if year:
+        return year, 'catalogue text'
+    evidence = recording_evidence(album)
+    text = (evidence or {}).get('recorded', '')
+    if text and not re.search('미확인|참고', text) and evidence_covers_track(album, evidence):
+        years = set(re.findall(r'(?<!\d)(?:19|20)\d{2}(?!\d)', text))
+        if len(years) == 1:
+            return years.pop(), 'dated reference'
+    return '', ''
 
 
 def apple_search(query, entity):
@@ -305,20 +292,12 @@ def collection_metadata(albums):
     return [verified[key] for key in albums if key in verified]
 
 
-# Authority spellings for localized credits used by the editorial catalogue.
-# Unknown localized names need a separate canonical credit from the planner.
-_CREDIT_ALIASES = {
-    '길버트 카플란': 'Gilbert Kaplan', '카를로스 클라이버': 'Carlos Kleiber',
-    '이반 피셔': 'Iván Fischer', '사이먼 래틀': 'Simon Rattle',
-    '게오르그 솔티': 'Georg Solti', '세르지우 첼리비다케': 'Sergiu Celibidache',
-}
-
-
 def catalogue_credit(search):
     principal = re.split(r'\s+·\s+', search['artist'])[0].strip()
     if not re.search('[가-힣]', principal):
         return principal
-    canonical = _CREDIT_ALIASES.get(principal) or search.get('catalogueArtist')
+    # The table wins over the plan, whose spelling is an unchecked suggestion.
+    canonical = catalogue_english(principal) or search.get('catalogueArtist')
     if isinstance(canonical, str) and canonical.strip() and not re.search('[가-힣]', canonical):
         return canonical.strip()[:160]
     return ''
@@ -337,37 +316,30 @@ def classical_work(search):
     return composer, []
 
 
-def work_keys(composer, names):
-    keys = set()
-    for name in names:
-        prefix, separator, rest = name.partition(':')
-        if separator and composer and contains_name(prefix, composer):
-            name = rest
-        stem = re.split(r'[:(]', name)[0]
-        stem = re.sub(r"l[’']oiseau de feu|불새|(?:the )?firebird", 'Firebird', stem, flags=re.I)
-        stem = re.split(r'\b(?:suite|ballet|in [a-g]\b|op\.)', stem, flags=re.I)[0]
-        words = catalogue_words(stem)
-        if words:
-            keys.add((normalize(composer), ''.join(words)))
-    return keys
-
-
-def track_experiment(track):
+def track_experiment(track, orchestral=False):
+    """A listening task tied to a verified track title. It names no instrument that
+    the title or the orchestral request does not support, and judges no sound."""
     if re.search(r'duet|chorus|choral|gesang', track, re.I):
-        task = '목소리가 들어오는 지점의 앞뒤를 반복해, 반주 현악의 선율을 계속 따라갈 수 있는지 같은 음량에서 비교해 보세요.'
-    elif re.search(r'carillon|bell|glocken', track, re.I):
+        task = '목소리가 들어오는 지점의 앞뒤를 반복해, 반주의 선율을 계속 따라갈 수 있는지 같은 음량에서 비교해 보세요.'
+    elif re.search(r'carillon|\bbells?\b|glocken', track, re.I):
         task = '종소리처럼 짧게 울리는 음을 찾아, 첫 타격의 윤곽과 다음 음 아래로 남는 울림을 따로 들어 보세요.'
-    elif re.search(r'finale|danse|dance|allegro|scherzo', track, re.I):
-        task = '짧은 리듬이 반복되는 구간을 골라 첫 번째에는 현의 시작음을, 두 번째에는 타격 직후 남는 소리를 따라가 보세요.'
-    elif re.search(r'adagio|andante|lento|berceuse', track, re.I):
-        task = '한 프레이즈가 끝나는 지점에서 음량을 그대로 두고, 현의 끝음과 공간에 남는 소리를 구분해 보세요.'
+    elif re.search(r'\b(?:finale|danse|dance|allegro|scherzo)\b', track, re.I):
+        task = ('짧은 리듬이 반복되는 구간을 골라 첫 번째에는 현의 시작음을, 두 번째에는 타격 직후 남는 소리를 따라가 보세요.' if orchestral else
+                '짧은 리듬이 반복되는 구간을 골라 첫 번째에는 음의 시작을, 두 번째에는 음이 끊긴 뒤 남는 소리를 따라가 보세요.')
+    elif re.search(r'\b(?:adagio|andante|lento|berceuse)\b', track, re.I):
+        task = ('한 프레이즈가 끝나는 지점에서 음량을 그대로 두고, 현의 끝음과 공간에 남는 소리를 구분해 보세요.' if orchestral else
+                '한 프레이즈가 끝나는 지점에서 음량을 그대로 두고, 마지막 음과 공간에 남는 소리를 구분해 보세요.')
     else:
-        task = '음이 겹치는 한 구절을 두 번 듣고, 한 번은 현의 리듬을, 다음에는 짧은 음이 사라지는 시간을 따라가 보세요.'
+        task = ('음이 겹치는 한 구절을 두 번 듣고, 한 번은 현의 리듬을, 다음에는 짧은 음이 사라지는 시간을 따라가 보세요.' if orchestral else
+                '음이 겹치는 한 구절을 두 번 듣고, 한 번은 가장 낮은 선율을, 다음에는 짧은 음이 사라지는 시간을 따라가 보세요.')
     return f'〈{track}〉 — {task}'
 
 
-def release_track(album, artist):
-    """Select a credited example track from this exact release for an album-level lead."""
+def release_track(album, artist, titles=()):
+    """Select a credited example track from this exact release for an album-level lead.
+
+    Prefer a track that names a requested title. trackNamesTitle records whether
+    one was found: another track proves the credit, not the requested work."""
     import requests
     ident = album_identity(album['id'])
     try:
@@ -378,10 +350,11 @@ def release_track(album, artist):
         rows = response.json()['results']
     except (requests.RequestException, KeyError, ValueError, TypeError, MusicError):
         return {}
-    for row in rows:
-        if (row.get('kind') == 'song' and str(row.get('collectionId')) == ident
-                and row.get('trackName') and contains_name(row.get('artistName') or '', artist)):
-            return dict(matchedTrack=row['trackName'], matchedArtists=row['artistName'])
+    credited = [row for row in rows if row.get('kind') == 'song' and str(row.get('collectionId')) == ident
+                and row.get('trackName') and contains_name(row.get('artistName') or '', artist)]
+    named = [row for row in credited if any(contains_name(row['trackName'], title) for title in titles if title)]
+    for row in (named or credited)[:1]:
+        return dict(matchedTrack=row['trackName'], matchedArtists=row['artistName'], trackNamesTitle=bool(named))
     return {}
 
 
@@ -416,7 +389,11 @@ def work_recordings(term, artist, aliases, composer=''):
                 if composer and not any(contains_name(row.get(field) or '', composer)
                                         for field in ('collectionName', 'trackName', 'composerName', 'artistName')):
                     continue
-                albums.setdefault(album['id'], dict(album, matchedTrack=title, matchedArtists=row['artistName']))
+                alias = next(name for name in numbered or aliases if contains_name(title, name))
+                albums.setdefault(album['id'], dict(album, matchedTrack=title, matchedArtists=row['artistName'],
+                                                    trackReleaseYear=(row.get('releaseDate') or '')[:4],
+                                                    verifiedComposer=composer_key(composer),
+                                                    verifiedWork=': '.join(filter(None, (composer, alias)))))
         discovery_event('work filter', query=query, matched=len(albums))
         if albums:
             return collection_metadata(albums)
