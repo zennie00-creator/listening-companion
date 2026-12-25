@@ -71,6 +71,25 @@ class DiscoveryFlow(unittest.TestCase):
         details=json.loads(updated['albumDetails'])
         self.assertEqual((details['url'], details.get('artwork')), (data['url'], data['artwork']))
 
+    def test_open_request_groups_directions_and_states_their_basis(self):
+        self.store.save('note', dict(content='합성 취향'))
+        searches = [dict(term=f'T{i}', albumTitle=f'T{i}', artist=f'Artist {i}', direction=d)
+                    for i, d in enumerate(('new', 'close', 'step', 'close'))]
+        def found(title, artist, lookup):
+            return [dict(id='itunes-us-90' + title[1:], title=title, artists=artist, provider='Apple Music',
+                         url='https://music.apple.com/us/album/90' + title[1:])]
+        for enabled, basis in ((False, '이번 요청만'), (True, '동의한 내 기록')):
+            app = self.start()
+            next(w for w in app.checkbox if w.label.startswith('내 감상')).set_value(enabled)
+            with patch('listening.music.ai_json', return_value=dict(scope='discovery', searches=searches)), \
+                    patch('listening.music.discover_album', side_effect=found):
+                self.submit(app, '뭘 들을지 모르겠어요.', '재즈')
+            text = [w.value for w in app.markdown]
+            heads = [t for t in text if t.startswith('#### ')]
+            self.assertEqual(heads[:3], ['#### 요청에 가까운 음악', '#### 한 걸음 더', '#### 새로운 방향'])
+            self.assertTrue(any(basis in w.value for w in app.caption))
+            self.assertEqual(len(app.session_state['recommendations']['albums']), 4)
+
     def test_failure_then_identical_retry(self):
         app=self.start()
         direction='모차르트 주피터'

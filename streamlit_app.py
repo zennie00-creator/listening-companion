@@ -111,6 +111,8 @@ def render_candidate(album, key, choose=True):
             if album.get('referenceOnly'):
                 st.caption('참고 음반 · 카탈로그 페이지 확인일 ' + album.get('catalogueCheckedAt', '미상') + ' · 현재 제공·재생 여부 미확인')
                 st.caption('자료 대상 작품 · ' + album.get('referenceWork', ''))
+            if album.get('releaseCreditUnconfirmed'):
+                st.caption('위 연주자는 확인한 수록곡의 크레디트입니다. 음반 전체의 크레디트는 확인하지 못했습니다.')
             if album.get('matchedTrack'):
                 st.caption('수록곡 · ' + album['matchedTrack'])
                 if album.get('matchedArtists'):
@@ -244,7 +246,16 @@ def discover(store, notes, api_key, model):
             st.info('이번 검색에서 맞는 음반을 확인하지 못했습니다. 음반이 존재하지 않는다는 뜻은 아닙니다.')
         elif len(result['albums']) < 3:
             st.caption('현재 조건에서 확인한 후보만 표시합니다. 확인되지 않은 후보로 개수를 채우지 않습니다.')
-        for album in result['albums']:
+        groups = {'close': '요청에 가까운 음악', 'step': '한 걸음 더', 'new': '새로운 방향'}
+        if any(a.get('direction') for a in result['albums']):
+            st.caption('방향은 ' + ('이번 요청과 반영에 동의한 내 기록' if result.get('personalized') else '이번 요청만')
+                       + '을 바탕으로 AI가 나눈 제안입니다.')
+        order = [*groups, None]
+        heading = None
+        for album in sorted(result['albums'], key=lambda a: order.index(a.get('direction'))):
+            if album.get('direction') != heading:
+                heading = album.get('direction')
+                st.markdown('#### ' + groups.get(heading, '그 밖의 후보'))
             render_candidate(album, 'recommend_' + album['id'])
             if album.get('basisIds'):
                 with st.expander('추천에 참고한 내 원문'):
@@ -258,6 +269,13 @@ def discover(store, notes, api_key, model):
                 if column.button(label, key=action + album['id']):
                     value = save_reaction(store, album, action)
                     st.success('반응을 취소했습니다.' if value == 'clear' else '반응을 저장했습니다. 다음 탐색부터 반영합니다.')
+        if result.get('local'):
+            st.markdown('#### Roon에서 찾은 음반')
+            st.caption('Roon 화면에 표시된 이름만 확인했습니다. 소장 여부와 녹음 시기는 미확인입니다.')
+            for item in result['local']:
+                with st.container(border=True):
+                    st.text(item['title'])
+                    st.text(item['credits'])
         changed = request != result.get('request')
         if changed:
             st.caption('선택이 바뀌었습니다. 아래는 이전 결과입니다. 발견하기를 눌러 갱신해 주세요.')

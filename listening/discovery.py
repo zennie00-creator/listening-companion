@@ -6,7 +6,7 @@ verify_lead is the only step that asks a catalogue. choose is a pure function ov
 the verified pool, so the same pool always gives the same cards."""
 from collections import Counter
 from . import music
-from .candidates import Candidate
+from .candidates import Candidate, local_group
 from .experience import album_identity
 from .explanation import explain
 from .identity import edition_keys, performer_key, reference_work_keys, shared_edition, soloists, work_keys
@@ -14,7 +14,8 @@ from .links import MusicError
 from .query import catalogue_english
 from .store import now
 
-TARGET = 3
+TARGET = 3  # Acceptance target, and the size of a precise comparison.
+MAX_CALLS = 18  # Apple documents about 20 searches a minute for each address.
 REJECTIONS = {'excluded': 'excluded release', 'excluded version': 'same performance as an excluded release',
               'same edition': 'duplicate edition', 'session unknown': 'same credits, recording session unverified',
               'same principal': 'repeated principal', 'same work': 'same verified work'}
@@ -60,6 +61,9 @@ def verify_lead(search, lead, broad, audio, guide):
         found, origin = [search['editorialReference']], 'reference'
     elif 'recording' in search:
         found, origin = [search['recording']], 'reference'
+    elif lead['aliases'] and broad:
+        # Release credits for all chosen cards are fetched together afterwards.
+        found = list(music.work_tracks(search['term'], artist, lead['aliases'], lead['composer']).values())
     elif lead['aliases']:
         found = sorted(music.work_recordings(search['term'], artist, lead['aliases'], lead['composer']),
                        key=lambda a: a['id'] not in guide)
@@ -132,6 +136,29 @@ def choose(pool, broad, excluded_ids=(), excluded_keys=(), limit=TARGET):
     return accepted, rejected
 
 
+def complete_credits(entries):
+    """Fetch release credits for the chosen cards in one call. Return entries, complete."""
+    waiting = {e['album']['id']: e['album'] for e in entries if e['album'].get('verifiedWork') and e['album']['catalogueOrigin'] == 'live'}
+    if not waiting:
+        return entries, True
+    try:
+        found = {album['id']: album for album in music.collection_metadata(waiting)}
+    except MusicError:
+        # The track match stands. Only the credit of the whole release is unknown.
+        return [dict(e, album=dict(e['album'], releaseCreditUnconfirmed=e['album']['id'] in waiting)) for e in entries], False
+    return [dict(e, album=found.get(e['album']['id'], e['album'])) for e in entries
+            if e['album']['id'] not in waiting or e['album']['id'] in found], True
+
+
+def by_direction(searches):
+    """Alternate directions, so a time or call limit cannot remove a whole group."""
+    rank, counts = {}, Counter()
+    for index, search in enumerate(searches):
+        rank[index] = counts[search.get('direction')]
+        counts[search.get('direction')] += 1
+    return [searches[i] for i in sorted(rank, key=lambda i: (rank[i], i))]
+
+
 def possible_sessions(accepted, rejected, limit=TARGET):
     """Fill a comparison with releases that may be another session, one for each track
     release year. That year does not prove a session, so callers must label these."""
@@ -154,7 +181,7 @@ def _finish(card, origin):
 
 
 def select_recordings(plan, request, notes, reactions, previous, more, seen, round_index, history,
-                      api_key, model, note_to_album):
+                      api_key, model, note_to_album, local=None):
     errors, pool, rejected = [], [], []
     prior_keys = set(previous.get('seenEditions', [])) if more else set()
     excluded_ids, excluded_keys = exclusions(request, notes, reactions, seen, prior_keys, note_to_album)
@@ -164,13 +191,18 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
     audio = music.sound_requested(request['direction'], request['goals'])
     orchestral = any(word in music.normalize(request['direction'] + ' ' + request['genre'])
                      for word in ('관현악', '대편성', 'orchestra'))
+    limit = music.WIDE if broad else TARGET
     accepted, shortage = [], []
 
     def resolve(searches):
         nonlocal accepted, rejected
-        ordered = music.varied_searches(searches, broad)
+        ordered = music.varied_searches(by_direction(searches) if broad else searches, broad)
         for original in sorted(ordered, key=lambda lead: 'editorialReference' in lead or 'recording' in lead):
-            if len(accepted) >= TARGET:
+            if len(accepted) >= limit:
+                break
+            if broad and music.catalogue_calls() >= MAX_CALLS:
+                shortage.append('call limit')
+                music.discovery_event('catalogue call limit', calls=music.catalogue_calls())
                 break
             if music.remaining_discovery_time() < 1:
                 shortage.append('time budget')
@@ -207,7 +239,7 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
                 shortage.append('no catalogue match' if lead['artist'] else 'unresolved credit')
             before = len(accepted)
             pool.extend(dict(album=album, lead=lead, search=search) for album in found)
-            accepted, rejected = choose(pool, broad, excluded_ids, excluded_keys)
+            accepted, rejected = choose(pool, broad, excluded_ids, excluded_keys, limit)
             for entry, reason in rejected:
                 if entry['lead'] is lead:
                     music.discovery_event('rejected', reason=REJECTIONS[reason], id=album_identity(entry['album']['id']))
@@ -234,6 +266,13 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
         shortage.append('supplemental plan skipped')
         music.discovery_event('supplemental plan skipped', reason='less than 16 seconds remaining')
 
+    if broad:
+        accepted, complete = complete_credits(accepted)
+        # Release titles and credits can reveal a repeat that track credits hid.
+        accepted, repeats = choose(accepted, broad, excluded_ids, excluded_keys, limit)
+        rejected = rejected + repeats
+        if not complete:
+            shortage.append('release credits')
     albums, distinct = [], len(accepted)
     extra = [] if broad else possible_sessions(accepted, rejected)
     accepted = accepted + extra
@@ -242,6 +281,8 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
             entry = dict(entry, album=dict(entry['album'], sessionUnconfirmed=True))
         album = dict(entry['album'] | guide.get(entry['album']['id'], {}), basisIds=entry['search']['basisIds'])
         card = explain(album, entry['search']['reason'], audio, orchestral)
+        if broad and entry['search'].get('direction'):
+            card['direction'] = entry['search']['direction']
         albums.append(_finish(card, entry['album']['catalogueOrigin']))
     if not albums and guide:
         for album in guide.values():
@@ -276,17 +317,17 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
             plan = dict(plan, summary=('실시간 검색 후보와 기존 검증 자료의 참고 음반을 함께 표시합니다.' if live else
                                       '실시간 검색에서 확인한 음반이 없어 기존 검증 자료의 참고 음반을 표시합니다.'))
 
-    albums = albums[:TARGET]
+    albums = albums[:limit]
     origins = Counter(a['catalogueOrigin'] for a in albums)
     shown = {a['id'] for a in albums}
     # Several leads can return the same release. Count each release once.
     reasons = Counter(reason for _, reason in {(entry['album']['id'], reason) for entry, reason in rejected
                                                if entry['album']['id'] not in shown})
-    diagnostics = dict(target=TARGET, live=origins['live'],
+    diagnostics = dict(target=TARGET, limit=limit, calls=music.catalogue_calls(), live=origins['live'],
                        unconfirmed_sessions=len(extra), reference=origins['reference'], verified=len(pool),
-                       rejected=dict(reasons), shortage=sorted(set(shortage)) if origins['live'] < TARGET else [])
+                       rejected=dict(reasons), shortage=sorted(set(shortage)) if origins['live'] < limit else [])
     music.discovery_event('selection', **diagnostics)
     return {'plan': plan, 'albums': albums, 'errors': list(dict.fromkeys(errors)),
-            'request': request, 'round': round_index, 'diagnostics': diagnostics,
+            'local': local_group(albums, local), 'personalized': bool(history), 'request': request, 'round': round_index, 'diagnostics': diagnostics,
             'seenEditions': sorted(prior_keys.union(*(edition_keys(a) for a in albums))),
             'seen': (seen + [album_identity(a['id']) for a in albums])[-200:]}

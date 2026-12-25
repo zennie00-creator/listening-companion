@@ -83,6 +83,23 @@ def _fewer_names(first, second):
     return bool(a and b) and (a <= b or b <= a) and bool(soloists(first.credits) & soloists(second.credits))
 
 
+def local_group(cards, observations, limit=6):
+    """Roon finds for their own section. They never enter the verified cards.
+
+    Albums already on a card are left out, and only displayed text is returned."""
+    shown = [Candidate.catalogue(card) for card in cards]
+    group, seen = [], set()
+    for item in observations or []:
+        key = display_key(item)
+        if (item.evidence != 'display' or not all(key) or key in seen
+                or any(key == display_key(card) or (key[0] == display_key(card)[0] and _fewer_names(card, item)) for card in shown)):
+            continue
+        seen.add(key)
+        group.append(dict(title=item.title, credits=item.credits, provider=item.provider,
+                          observed_at=item.observed_at, ownership='unverified', session='unverified'))
+    return group[:limit]
+
+
 def compare_local(candidates, observations):
     """Keep external rank and identity. Attach a unique local display match only.
 

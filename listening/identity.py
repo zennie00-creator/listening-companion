@@ -7,13 +7,21 @@ import re
 import unicodedata
 
 
+# Letters that Unicode does not decompose, as US listings print them.
+_LETTERS = str.maketrans({'ł': 'l', 'ø': 'o', 'đ': 'd', 'æ': 'ae', 'œ': 'oe'})
+
+
 def normalize(text):
-    return ''.join(c for c in unicodedata.normalize('NFKD', text).casefold() if c.isalnum())
+    return ''.join(c for c in unicodedata.normalize('NFKD', text).casefold().translate(_LETTERS) if c.isalnum())
+
+
+def fold(text):
+    folded = unicodedata.normalize('NFKD', text.casefold()).translate(_LETTERS)
+    return ''.join(c for c in folded if not unicodedata.combining(c))
 
 
 def catalogue_words(text):
-    folded = ''.join(c for c in unicodedata.normalize('NFKD', text.casefold()) if not unicodedata.combining(c))
-    return re.findall(r'[^\W\d_]+|\d+', folded)
+    return re.findall(r'[^\W\d_]+|\d+', fold(text))
 
 
 def contains_name(text, name):

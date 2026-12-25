@@ -27,14 +27,16 @@ def entry(row, artist='Conductor', composer='Beethoven', aliases=('Symphony No. 
     return dict(album=row, lead=lead, search=search(artist, 'x'))
 
 
-def run(searches, scope, direction='비교', found=None, notes=(), include_heard=True, remaining=15):
+def run(searches, scope, direction='비교', found=None, notes=(), include_heard=True, remaining=15, metadata=None, local=None):
     request = dict(direction=direction, genre='클래식', goals=[], include_heard=include_heard)
     with music.discovery_budget() as trace, patch.object(music, 'remaining_discovery_time', return_value=remaining), \
             patch.object(music, 'work_recordings', side_effect=lambda term, artist, *_: found.get(artist, [])), \
+            patch.object(music, 'work_tracks', side_effect=lambda term, artist, *_: {a['id']: a for a in found.get(artist, [])}), \
+            patch.object(music, 'collection_metadata', side_effect=metadata or (lambda rows: list(rows.values()))), \
             patch.object(music, 'discover_album', side_effect=lambda title, artist, _: found.get(artist, [])), \
             patch.object(music, 'release_track', return_value={}):
         result = select_recordings(dict(scope=scope, searches=searches, summary=''), request, list(notes), [], {}, False,
-                                   [], 0, [], '', '', lambda note: note['album'])
+                                   [], 0, [], '', '', lambda note: note['album'], local=local)
     return result, trace
 
 
@@ -159,6 +161,84 @@ class SelectionTests(unittest.TestCase):
                                        [], 0, [], '', '', lambda n: {})
         self.assertIn('provider error', result['diagnostics']['shortage'])
         self.assertNotIn('no catalogue match', result['diagnostics']['shortage'])
+
+
+class WideDiscoveryTests(unittest.TestCase):
+    def test_sequel_is_not_the_requested_album(self):
+        def rows(*titles):
+            return lambda query, provider: [dict(title=t, artists='Robert Glasper') for t in titles]
+        self.assertEqual(music.discover_album('Black Radio', 'Robert Glasper', rows('Black Radio 2 (Deluxe)', 'Black Radio III')), [])
+        self.assertEqual(music.discover_album('Black Radio', 'Robert Glasper', rows('Black Radio 2', 'Black Radio (Deluxe)'))[0]['title'],
+                         'Black Radio (Deluxe)')
+        for title, found in [('Black Radio', 'Black Radio Recovered - The Remix EP')]:
+            self.assertEqual(music.discover_album(title, 'Robert Glasper', rows(found)), [], found)
+        for title, found in [('Mahler: Symphony No. 2', 'Mahler: Symphony No. 2 "Resurrection"'),
+                             ('Symphony No. 9', 'Symphony No. 9 in D Minor'), ('The Planets', 'Holst: The Planets'),
+                             ('Time Out', 'Time Out (50th Anniversary Legacy Edition)'), ('Respighi', 'Respighi: Pines of Rome')]:
+            self.assertTrue(music.discover_album(title, 'Robert Glasper', rows(found)), found)
+        self.assertTrue(music.contains_name('Lutosławski: Symphony No. 3', 'Lutoslawski'))
+
+    def leads(self, count=9):
+        return [search(f'Performer {i}', f'Album {i}', direction=music.DIRECTIONS[i // 3]) for i in range(count)]
+
+    def found(self, count=9):
+        return {f'Performer {i}': [album(i + 1, f'Album {i}', f'Performer {i}')] for i in range(count)}
+
+    def test_open_request_offers_nine_and_precise_request_stays_at_three(self):
+        result, _ = run(self.leads(), 'discovery', found=self.found())
+        self.assertEqual(len(result['albums']), 9)
+        self.assertEqual({d: sum(a['direction'] == d for a in result['albums']) for d in music.DIRECTIONS},
+                         dict(close=3, step=3, new=3))
+        precise, _ = run(self.leads(), 'artist_focus', found=self.found())
+        self.assertEqual(len(precise['albums']), 3)
+
+    def test_count_is_not_filled_with_repeats_or_missing_albums(self):
+        found = self.found(4)
+        found['Performer 3'] = [album(20, 'Another', 'Performer 0 & Some Orchestra')]
+        result, _ = run(self.leads(), 'discovery', found=found)
+        self.assertEqual([a['title'] for a in result['albums']], ['Album 0', 'Album 1', 'Album 2'])
+        self.assertIn('no catalogue match', result['diagnostics']['shortage'])
+
+    def test_call_limit_keeps_every_direction(self):
+        with patch.object(music, 'catalogue_calls', side_effect=[0, 0, 0, 99, 99, 99, 99]):
+            result, _ = run(self.leads(), 'discovery', found=self.found())
+        self.assertEqual({a['direction'] for a in result['albums']}, set(music.DIRECTIONS))
+        self.assertIn('call limit', result['diagnostics']['shortage'])
+
+    def test_release_credits_are_fetched_once_and_recheck_repeats(self):
+        names = ['Alpha', 'Beta', 'Gamma']
+        leads = [search(n, n, composer=n, workAliases=['Symphony No. 1'], direction='close') for n in names]
+        found = {n: [album(i, n, n, 'Symphony No. 1', verifiedWork=n)] for i, n in enumerate(names, 1)}
+        calls = []
+
+        def metadata(rows):
+            calls.append(list(rows))
+            return [dict(row, artists='Full ' + row['artists']) for row in rows.values()][:2]
+        result, _ = run(leads, 'discovery', found=found, metadata=metadata)
+        self.assertEqual(calls, [['itunes-us-1', 'itunes-us-2', 'itunes-us-3']])
+        self.assertEqual([a['artists'] for a in result['albums']], ['Full Alpha', 'Full Beta'])
+        result, _ = run(leads, 'discovery', found=found, metadata=music.MusicError('down'))
+        self.assertEqual([a['releaseCreditUnconfirmed'] for a in result['albums']], [True] * 3)
+
+    def test_plan_keeps_nine_leads_only_for_open_requests(self):
+        rows = [dict(term=f'T{i}', artist=f'A{i}', direction='close' if i else 'invented') for i in range(12)]
+        for scope, count in (('discovery', 9), ('work_comparison', 4)):
+            with patch.object(music, 'ai_json', return_value=dict(scope=scope, searches=rows)):
+                plan = music.plan_searches('k', 'm', 'x', '', [], [])
+            self.assertEqual(len(plan['searches']), count)
+            self.assertNotIn('direction', plan['searches'][0])
+            self.assertEqual('direction' in plan['searches'][1], scope == 'discovery')
+
+    def test_roon_finds_stay_in_their_own_group(self):
+        def seen(title, credits):
+            return Candidate.browse_album(dict(item_key='k', title=title, subtitle=credits), 'now')
+        local = [seen('Album 0', '[[4|Performer 0]]'), seen('Local', 'Someone'), seen('Local', 'Someone'), seen('No credit', '')]
+        result, _ = run(self.leads(), 'discovery', found=self.found(), local=local)
+        self.assertEqual([(g['title'], g['ownership'], g['session']) for g in result['local']], [('Local', 'unverified', 'unverified')])
+        self.assertEqual((len(result['albums']), result['diagnostics']['live']), (9, 9))
+        without, _ = run(self.leads(), 'discovery', found=self.found())
+        self.assertEqual([a['id'] for a in without['albums']], [a['id'] for a in result['albums']])
+        self.assertEqual(without['local'], [])
 
 
 class ExplanationTests(unittest.TestCase):

@@ -11,7 +11,7 @@ from urllib.parse import urlsplit, urlunsplit, urlencode
 
 
 from .experience import album_identity
-from .identity import (catalogue_words, composer_key, contains_name, edition_keys, normalize, performer_key,
+from .identity import (catalogue_words, composer_key, contains_name, edition_keys, fold, normalize, performer_key,
                        recorded_year, reference_work_keys, work_keys)
 from .links import MusicError, manual_album
 from .query import catalogue_english
@@ -38,7 +38,7 @@ _DISCOVERY = ContextVar('discovery_budget', default=None)
 def discovery_budget(seconds=30):
     start = time.monotonic()
     events = []
-    token = _DISCOVERY.set({'start': start, 'deadline': start + seconds, 'brainz_failed': False, 'events': events})
+    token = _DISCOVERY.set({'start': start, 'deadline': start + seconds, 'brainz_failed': False, 'calls': 0, 'events': events})
     try:
         yield events
     finally:
@@ -55,6 +55,9 @@ def catalogue_get(url, **kwargs):
     import requests
     params = kwargs['params']
     query = params.get('query') or params.get('term') or params.get('id', '')
+    state = _DISCOVERY.get()
+    if state is not None:
+        state['calls'] += 1
     try:
         response = requests.get(url, **kwargs)
     except requests.RequestException as error:
@@ -62,6 +65,11 @@ def catalogue_get(url, **kwargs):
         raise
     discovery_event(urlsplit(url).path, query=query, status=response.status_code, timeout=kwargs['timeout'])
     return response
+
+
+def catalogue_calls():
+    state = _DISCOVERY.get()
+    return state['calls'] if state else 0
 
 
 def remaining_discovery_time():
@@ -76,6 +84,11 @@ def discovery_timeout(default, interactive_limit):
     if remaining < 1:
         raise MusicError('추천 검색 시간 한도에 도달했습니다. 확인된 후보만 표시합니다.')
     return min(interactive_limit, remaining)
+
+
+# An open request offers up to WIDE cards, in three directions.
+WIDE = 9
+DIRECTIONS = ('close', 'step', 'new')
 
 
 def broad_discovery(direction, plan):
@@ -359,6 +372,13 @@ def release_track(album, artist, titles=()):
 
 
 def work_recordings(term, artist, aliases, composer=''):
+    albums = work_tracks(term, artist, aliases, composer)
+    return collection_metadata(albums) if albums else []
+
+
+def work_tracks(term, artist, aliases, composer=''):
+    """Releases with a verified track, by id. 'artists' is still the track credit
+    until collection_metadata supplies the release credit."""
     query = term if normalize(artist) in normalize(term) else f'{term} {artist}'
     queries = [query]
     nickname = next((name for name in aliases if not any(c.isdigit() for c in name)), '')
@@ -396,8 +416,8 @@ def work_recordings(term, artist, aliases, composer=''):
                                                     verifiedWork=': '.join(filter(None, (composer, alias)))))
         discovery_event('work filter', query=query, matched=len(albums))
         if albums:
-            return collection_metadata(albums)
-    return []
+            return albums
+    return {}
 
 
 def brainz_albums(query):
@@ -448,7 +468,7 @@ def ai_json(key, model, instructions, content, image=None):
         response = requests.post('https://api.openai.com/v1/responses', headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'},
             json={'model': model, 'store': False,
                   'input': [{'role': 'developer', 'content': instructions}, {'role': 'user', 'content': message}],
-                  'text': {'format': {'type': 'json_object'}}, 'max_output_tokens': 1200}, timeout=discovery_timeout(40, 20))
+                  'text': {'format': {'type': 'json_object'}}, 'max_output_tokens': 2600}, timeout=discovery_timeout(40, 20))
         if not response.ok:
             raise MusicError(f'AI 서비스 응답 오류 ({response.status_code}). 입력과 기록은 유지됩니다.')
         payload = response.json()
@@ -458,6 +478,26 @@ def ai_json(key, model, instructions, content, image=None):
         raise
     except (requests.RequestException, ValueError, TypeError):
         raise MusicError('AI 응답을 확인하지 못했습니다. 직접 검색하거나 주소를 연결해 주세요.') from None
+
+
+_SAME_ALBUM = {'in', 'op', 'suite', 'live', 'remaster', 'remastered', 'deluxe', 'original', 'complete', 'and', 'with',
+               'from', 'expanded', 'anniversary'}
+
+
+def _other_album(found, title):
+    """'Black Radio 2' and 'Black Radio Recovered' are not editions of 'Black Radio'.
+
+    Applies when the found title starts with the wanted one. A subtitle after
+    punctuation, a key, an opus or an edition word still counts as the same title."""
+    words, wanted = catalogue_words(found), catalogue_words(title)
+    if not wanted or words[:len(wanted)] != wanted or len(words) == len(wanted):
+        return False
+    following = words[len(wanted)]
+    if following.isdigit() or following in ('ii', 'iii', 'iv', 'vol', 'volume', 'pt', 'part'):
+        return not re.search(r'[(\[][^)\]]*' + following, found, re.I)
+    # Only spaces between the wanted title and the next word: the title continues.
+    continues = re.search(r'\w\s+' + re.escape(following), fold(found))
+    return bool(continues) and following not in _SAME_ALBUM
 
 
 def discover_album(title, artist, lookup):
@@ -481,7 +521,7 @@ def discover_album(title, artist, lookup):
             error = exc
             continue
         matches = [row for row in rows if contains_name(row['title'], title)
-                   and contains_name(row['artists'], artist)]
+                   and contains_name(row['artists'], artist) and not _other_album(row['title'], title)]
         discovery_event('release filter', provider=provider, rows=len(rows), matched=len(matches))
         if matches:
             # Prefer the requested principal credit to a guest on another artist's
@@ -503,6 +543,11 @@ def plan_searches(key, model, direction, genre, goals, notes, round_index=0, exc
     result = ai_json(key, model,
         'Return JSON with summary (Korean), scope (discovery, work_comparison, artist_focus or exact_album), '
         'and searches (1-4 objects with term, artist, reason, basisIds). '
+        f'For scope discovery return {WIDE} searches instead, and give each a direction: '
+        'close (a safe match for the request or, if notes are supplied, for their stated likes), '
+        'step (one element changed: period, ensemble, composer or performer) or '
+        'new (an unexpected choice that still meets every explicit condition). Use each direction three times. '
+        'Without notes never say that something is familiar to the user. Keep each discovery reason to one sentence under 60 Korean characters. '
         'If a numbered work is ambiguous or impossible to identify, or constraints need clarification, '
         'return clarification (one Korean question or explanation) with empty searches. Do not guess. '
         'Unusual genre and ensemble combinations can exist. Ask only if unable to verify a suitable choice. '
@@ -520,7 +565,7 @@ def plan_searches(key, model, direction, genre, goals, notes, round_index=0, exc
         'Use the hints as leads only when relevant, not proof of sound quality. Never invent a source. '
         'Use positive preference evidence from notes including sonicNotes; name the musical difference in reason. '
         'For an occasion, mood or genre request without a specific work, propose distinct real albums: '
-        'use scope discovery, aim for three or four distinct principal performers or ensembles, and vary composers and works '
+        'use scope discovery, aim for a different principal performer or ensemble in every search, and vary composers and works '
         'where compatible with the request. Do not fill broad discovery with one conductor, artist or orchestra. '
         'supply albumTitle (official title without edition suffix), artist (one credited performer in catalogue spelling), '
         'term (album title), and omit workAliases for non-classical albums. For a chosen classical composition, even in a broad request, '
@@ -553,13 +598,15 @@ def plan_searches(key, model, direction, genre, goals, notes, round_index=0, exc
         return {'summary': clarification.strip()[:600], 'clarification': True, 'searches': []}
     valid_ids = {n['id'] for n in notes}
     searches = []
-    for search in result.get('searches', [])[:4]:
+    for search in result.get('searches', [])[:WIDE if result.get('scope') == 'discovery' else 4]:
         if not isinstance(search, dict) or not isinstance(search.get('term'), str) or not isinstance(search.get('artist'), str) or not search['artist'].strip():
             continue
         searches.append({'term': search['term'][:160], 'artist': search['artist'][:160], 'reason': str(search.get('reason', ''))[:400],
                          'basisIds': list(dict.fromkeys(v for v in (search.get('basisIds') or []) if isinstance(v, str) and v in valid_ids)) if isinstance(search.get('basisIds'), list) else []})
         if isinstance(search.get('catalogueArtist'), str):
             searches[-1]['catalogueArtist'] = search['catalogueArtist'][:160]
+        if result.get('scope') == 'discovery' and search.get('direction') in DIRECTIONS:
+            searches[-1]['direction'] = search['direction']
         title = search.get('albumTitle')
         if isinstance(title, str) and title.strip():
             searches[-1]['albumTitle'] = title.strip()[:160]

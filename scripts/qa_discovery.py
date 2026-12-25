@@ -69,6 +69,27 @@ CASES['sound-multilingual'] = (*CASES['sound'][:2], [
 ])
 
 
+def directed(*groups):
+    return [dict(lead, direction=direction) for direction, leads in zip(('close', 'step', 'new'), groups) for lead in leads]
+
+
+# An open request answered with nine leads. The plan is fixed; the catalogue is real.
+CASES['wide-orchestral'] = ('오늘은 몰랐던 관현악 명반을 발견하고 싶어.', '클래식', directed(
+    work('Brahms', 'Brahms Symphony No. 4', ['Symphony No. 4'], ['Bernard Haitink'])
+    + work('Tchaikovsky', 'Tchaikovsky Symphony No. 6', ['Symphony No. 6'], ['Yevgeny Mravinsky'])
+    + work('Sibelius', 'Sibelius Symphony No. 2', ['Symphony No. 2'], ['Colin Davis']),
+    work('Nielsen', 'Nielsen Symphony No. 4', ['Symphony No. 4'], ['Herbert Blomstedt'])
+    + work('Bartók', 'Bartok Concerto for Orchestra', ['Concerto for Orchestra'], ['Fritz Reiner'])
+    + work('Ravel', 'Ravel Daphnis et Chloé', ['Daphnis'], ['Charles Dutoit']),
+    work('Lutosławski', 'Lutoslawski Symphony No. 3', ['Symphony No. 3'], ['Esa-Pekka Salonen'])
+    + work('Takemitsu', 'Takemitsu From me flows what you call Time', ['From me flows'], ['Carl St. Clair'])
+    + work('Adams', 'John Adams Harmonielehre', ['Harmonielehre'], ['Michael Tilson Thomas'])))
+CASES['wide-jazz'] = ('뭘 들을지 모르겠어. 재즈로 골라줘.', '재즈', directed(
+    releases([('Kind of Blue', 'Miles Davis', ''), ('Blue Train', 'John Coltrane', ''), ('Time Out', 'Dave Brubeck', '')]),
+    releases([('Speak No Evil', 'Wayne Shorter', ''), ('Point of Departure', 'Andrew Hill', ''), ('Bright Size Life', 'Pat Metheny', '')]),
+    releases([('The Epic', 'Kamasi Washington', ''), ('Universal Beings', 'Makaya McCraven', ''), ('Black Radio', 'Robert Glasper', '')])))
+
+
 def run(case, live, profile=None, personalized=False):
     direction, genre, proposal = CASES[case]
     if proposal is None and not live:
@@ -84,6 +105,8 @@ def run(case, live, profile=None, personalized=False):
                         dict(term='Stravinsky Firebird', composer='Stravinsky', workAliases=['Firebird'],
                              artist=credit) for credit in ('Georg Solti', 'Simon Rattle', 'Sergiu Celibidache')]
                     return dict(scope='discovery', summary='합성 계획 · 운영 QA 재현', searches=leads)
+                if case.startswith('wide-'):
+                    return dict(plan, scope='discovery')
                 if case == 'personal' and any('실내악' in n.get('sonicNotes','') for n in payload['notes']):
                     return {'searches':releases([('Appalachian Spring', 'Orpheus Chamber Orchestra',
                                                    '작은 편성에서 선율을 주고받는 대목을 들어보세요.')]),
@@ -103,7 +126,7 @@ def run(case, live, profile=None, personalized=False):
         result = app.session_state['recommendations'] if 'recommendations' in app.session_state else {}
         return dict(case=case, diagnostics=result.get('diagnostics'), elapsed=round(time.monotonic()-started, 2),
                     trace=app.session_state['discovery_trace'] if 'discovery_trace' in app.session_state else [], profile=profile, personalized=personalized, model='live' if live else 'fixture', errors=[w.value for w in [*app.error,*app.exception,*app.warning]],
-                    info=[result['plan']['summary']] if result else [], cards=[{k:a.get(k) for k in ('metadata','provider','id','title','artists','matchedTrack','matchedArtists','url','artwork','country','reason','basisIds','sourceNote','sources','releaseDate','catalogueOrigin','referenceOnly','recordingEvidence','listeningPoint','recordedYear','recordedBasis','explanation')} for a in result.get('albums',[])])
+                    info=[result['plan']['summary']] if result else [], cards=[{k:a.get(k) for k in ('metadata','provider','id','title','artists','matchedTrack','matchedArtists','url','artwork','country','reason','basisIds','sourceNote','sources','releaseDate','catalogueOrigin','referenceOnly','recordingEvidence','listeningPoint','recordedYear','recordedBasis','explanation','direction')} for a in result.get('albums',[])])
 
 
 def failures(result):
@@ -132,6 +155,12 @@ def failures(result):
             tracks = ' '.join((card.get('matchedTrack') or '').lower() for card in cards)
             if not all(name in tracks for name in expected):
                 problems.append('Expected three distinct verified compositions in the reconstructed plan')
+    if result['case'].startswith('wide-'):
+        live = [a for a in cards if a.get('catalogueOrigin') == 'live']
+        if len(live) < 6 or len({a.get('direction') for a in live}) < 3:
+            problems.append(f'Expected six or more live cards in three directions, got {len(live)}')
+        if result['elapsed'] > 30:
+            problems.append('Discovery took more than 30 seconds')
     if result['case'] == 'karajan-nine':
         if len(cards) < 2 or any(not a.get('matchedTrack') for a in cards):
             problems.append('Need two or more track-verified candidates for session comparison')
