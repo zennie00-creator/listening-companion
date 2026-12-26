@@ -16,7 +16,7 @@ from listening.auth import setting, valid_password, valid_secret_password
 from listening.store import Store, Conflict, now
 from listening.notion_store import NotionStore, NotionError
 from listening.experience import score_rows, IMPRESSIONS, DECISIONS, editorial_selection, reaction_active, album_identity
-from listening.music import (MusicError, apple_albums, brainz_albums, manual_album, plan_searches, photo_clues,
+from listening.music import (REQUEST_CALLS, AppleGate, AppleLimit, MusicError, apple_albums, brainz_albums, manual_album, plan_searches, photo_clues,
                             discovery_budget, discovery_event)
 from listening.apple_badge import artwork, badge, linked_artwork, store_page
 from listening.verify import asked_work, check_work, title_of
@@ -44,6 +44,11 @@ KINDS = ['감상 대화', '음악성', '녹음 품질', '내 시스템 재생', 
 @st.cache_resource
 def database(url, backend='postgres', notion_token='', notion_root='', reader_version=''):
     return NotionStore(notion_token, notion_root) if backend == 'notion' else Store(url)
+
+
+@st.cache_resource
+def apple_gate():
+    return AppleGate()
 
 
 @st.cache_data(ttl=21600, show_spinner=False)
@@ -125,7 +130,7 @@ def roon_copy(album):
         st.caption('Roon 검색어 · ' + text)
 
 
-def render_candidate(album, key, choose=True, asked=None):
+def render_candidate(album, key, choose=True, asked=None, compared=False):
     holds = check_work(album, asked) if asked else ''
     with st.container(border=True):
         a, b = st.columns([1, 3])
@@ -172,8 +177,13 @@ def render_candidate(album, key, choose=True, asked=None):
                            + '같은 곡의 다른 연주를 대신 찾았습니다.')
             if holds == 'match' and not album.get('reason'):
                 st.write('적합 근거 · 요청하신 곡이 실린 것을 ' + ('수록곡 제목' if album.get('matchedTrack') else '음반 제목') + '으로 확인했습니다.')
-            if album.get('listeningPoint'):
-                st.write(album['listeningPoint'])
+            if album.get('reason'):
+                st.write(('작품 특징 · AI 설명, 확인 전 · ' if album.get('reasonAbout') == 'work' else 'AI가 고른 이유 · 확인 전 · ') + album['reason'])
+            elif not (compared or holds == 'match' or album.get('direction') == 'group' or album.get('soundRequested') or album.get('referenceOnly')):
+                st.caption('AI가 쓴 설명은 이 음반에 관한 것인지 확인되지 않아 뺐습니다.')
+            length = album.get('movementLength')
+            if length:
+                st.write(f"연주·녹음 근거 · {length['movement']}악장 {length['seconds'] // 60}분 {length['seconds'] % 60:02d}초 (카탈로그 표기)")
             evidence = album.get('recordingEvidence')
             if evidence:
                 with st.expander('녹음 자료 · 확인된 판본'):
@@ -189,23 +199,17 @@ def render_candidate(album, key, choose=True, asked=None):
                 if evidence and explanation.get('review_covers_track') is False:
                     st.caption('위 녹음 자료는 이 음반의 다른 작품에 관한 것입니다. 이 수록곡의 음향 근거로 쓰지 않습니다.')
                 elif not (evidence or album.get('sourceNote')):
-                    st.caption('이 판본의 요청 음향 특성은 독립 자료에서 확인하지 못했습니다.')
+                    st.caption('연주·녹음 근거 · 이 판본의 요청 음향 특성은 독립 자료에서 확인하지 못했습니다.')
                 else:
                     st.caption('녹음 자료와 별개로 해당 스트리밍 마스터의 음질 및 내 시스템에서의 재생은 확인하지 않았습니다.')
-            if album.get('reason') or album.get('listen'):
-                cue = 'AI 청취 제안 · 음질 미검증 · ' if album.get('soundRequested') else 'AI 청취 제안 · '
-                if album.get('listen'):
-                    if album.get('reason'):
-                        st.write(('AI가 이 곡을 고른 이유 · ' if 'insteadOf' in album else 'AI가 고른 이유 · ') + album['reason'])
-                    st.write(cue + album['listen'])
-                else:
-                    st.write(cue + album['reason'])
+            elif not (evidence or album.get('sourceNote') or album.get('referenceOnly')):
+                st.caption('연주·녹음 근거 · 연주자와 수록곡은 카탈로그 표기입니다. 해석과 음질에 관한 독립 자료는 확인하지 못했습니다.')
+            if album.get('listen') and not compared:
+                st.write('AI 감상 제안 · 확인 전 · ' + album['listen'])
                 if explanation.get('suggestion', {}).get('movement') == 'unconfirmed':
-                    st.caption('제안에 나온 악장이 이 음반에 수록되어 있는지는 확인하지 않았습니다.')
-            elif album.get('direction') != 'group' and not album.get('listeningPoint') and not album.get('soundRequested') and not album.get('referenceOnly'):
-                st.caption('AI가 쓴 설명은 이 음반에 관한 것인지 확인되지 않아 뺐습니다.')
-            elif album.get('soundRequested') and not album.get('listeningPoint'):
-                st.caption('구체적인 청취 지점은 아직 확인하지 못했습니다.')
+                    st.caption('제안에 나온 곡이나 악장이 이 음반에 있는지는 확인하지 않았습니다.')
+            elif album.get('listeningPoint'):
+                st.write(album['listeningPoint'])
             if choose and st.button('이 음반으로 감상 남기기', key='pick_' + key):
                 choose_album(album)
 
@@ -221,7 +225,12 @@ def save_reaction(store, album, action):
 
 def find_recommendations(store, notes, api_key, model, request, more=False, direction=''):
     """direction: the request with the chosen work written in, when the listener answered the app's question."""
-    with discovery_budget() as events:
+    gate = apple_gate()
+    wait = gate.wait_for(REQUEST_CALLS // 2)
+    if wait:
+        # Without lookups an answer from the AI could not be checked, so it is not asked and paid for.
+        raise AppleLimit.after(wait)
+    with discovery_budget(gate=gate) as events:
         st.session_state['discovery_trace'] = events
         try:
             _find_recommendations(store, notes, api_key, model, request, more, direction)
@@ -338,6 +347,8 @@ def discover(store, notes, api_key, model):
             st.info('앞서 표시한 후보를 제외하고 새로운 음반을 확인하지 못했습니다.')
         elif not result['albums']:
             st.info('이번 검색에서 맞는 음반을 확인하지 못했습니다. 음반이 존재하지 않는다는 뜻은 아닙니다.')
+        elif found.get('one_recording'):
+            st.caption('특정 연주자나 녹음을 청한 요청이라 장수를 채우지 않고, 조건에 맞게 확인된 음반만 보여드립니다.')
         elif found.get('limit', 0) >= 6 and found['confirmed'] < found['target']:
             st.caption(f"평소 목표인 {found['target']}장보다 적습니다. " + (
                 '카탈로그가 일부 조회에 응답하지 않아 더 찾지 못했습니다.' if result['errors'] else
@@ -347,10 +358,18 @@ def discover(store, notes, api_key, model):
         groups = {'close': '요청에 가까운 음악', 'step': '한 걸음 더', 'new': '새로운 방향',
                   'pick': 'AI 추천', 'other': '같은 곡의 다른 연주', None: '그 밖의 후보',
                   'group': '제안에 나온 연주 단체의 다른 음반', 'session': '판본 비교 후보(녹음 세션 미확인)', 'unsure': '요청 조건 미확인 후보',
-                  'condition': '요청한 녹음 시기 미확인 후보', 'alternative': '요청과 다른 연주자의 연주', 'reference': '참고 음반(앱의 기존 자료)'}
+                  'condition': '요청한 녹음 시기 미확인 후보', 'alternative': '요청과 다른 연주자의 연주', 'conductor': '지휘자 미확인 음반', 'reference': '참고 음반(앱의 기존 자료)'}
         if any(a.get('direction') in ('close', 'step', 'new') for a in result['albums']):
             st.caption('방향은 ' + ('이번 요청과 반영에 동의한 내 기록' if result.get('personalized') else '이번 요청만')
                        + '을 바탕으로 AI가 나눈 제안입니다.')
+        if result.get('comparison'):
+            with st.container(border=True):
+                st.markdown('**같은 구간으로 비교하기**')
+                if result['comparison'].get('work'):
+                    st.write('작품 특징 · AI 설명, 확인 전 · ' + result['comparison']['work'])
+                st.write('AI 감상 제안 · 확인 전 · ' + result['comparison']['listen'])
+                st.caption('아래 음반에서 이 구간을 번갈아 들으며 빠르기, 악기 사이의 균형, 울림이 남는 길이를 비교해 보세요. '
+                           '연주마다 해석이 어떻게 다른지는 확인한 자료가 없어 적지 않았습니다. 악장 길이는 카탈로그 표기입니다.')
         order = list(groups)
         heading = None
         for album in sorted(result['albums'], key=lambda a: order.index(a.get('direction'))):
@@ -367,11 +386,13 @@ def discover(store, notes, api_key, model):
                     st.caption('요청하신 시기의 녹음인지 카탈로그로는 확인되지 않아 추천 수에 넣지 않았습니다. 발매 연도는 녹음 연도의 근거가 아닙니다.')
                 elif heading == 'alternative':
                     st.caption('요청하신 연주자의 음반이 아니어서 추천 수에 넣지 않았습니다.')
+                elif heading == 'conductor':
+                    st.caption('카탈로그의 연주자 표기에 지휘자 이름이 없어, 누구의 연주인지 비교할 수 없습니다. 추천 수에 넣지 않았습니다.')
                 elif heading == 'reference':
                     st.caption('이번 검색에서 찾은 음반이 아니라 앱에 저장된 자료입니다. 추천 수에 넣지 않았습니다.')
                 elif heading == 'unsure':
                     st.caption('요청하신 작품이나 편성인지 카탈로그 표기만으로는 알 수 없어 확인된 추천 수에 넣지 않았습니다.')
-            render_candidate(album, 'recommend_' + album['id'], asked=asked_work(result.get('direction') or result['request']['direction']))
+            render_candidate(album, 'recommend_' + album['id'], compared=bool(result.get('comparison')), asked=asked_work(result.get('direction') or result['request']['direction']))
             if album.get('basisIds'):
                 with st.expander('추천에 참고한 내 원문'):
                     for note in notes:

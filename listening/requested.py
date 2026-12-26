@@ -207,6 +207,12 @@ def about_the_music(reason, performer=''):
     return ' '.join(s for s in kept if not any(name.lower() in s.lower() for name in names))
 
 
+def without_interpretation(reason):
+    """Drop sentences that describe how someone plays or rate a performance. The AI has not heard it."""
+    return ' '.join(s for s in re.split(r'(?<=[.!?])\s+', (reason or '').strip()) if s and not re.search(
+        r'해석|지휘자|지휘가|명반|명연|거장|탁월|뛰어난|훌륭|최고|연주(?:가|는|력|법|\s*스타일)|음색|interpret', s, re.I))
+
+
 def supported_reason(reason, album):
     """Drop an explanation that dates the music unless the catalogue states that recording year.
     A release date is no evidence: the same session is released many times."""

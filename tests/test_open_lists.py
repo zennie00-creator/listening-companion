@@ -31,9 +31,11 @@ class TrackTests(unittest.TestCase):
         self.assertIsNone(music.names_track(row('Symphony No. 5: IV. Adagietto (Slowed Remix)', 'Someone', 'Mahler: Adagietto'), 'Mahler', ['Symphony No. 5']))
 
     def test_equal_movement_lengths_mean_one_recording(self):
-        first = [900, 640, 1010, 1500]
-        self.assertTrue(music.same_lengths(first, [901, 641, 1012, 1495]))
-        self.assertFalse(music.same_lengths(first, [930, 640, 1010, 1500]))
+        def album_of(*lengths):
+            return [(f'Symphony No. 5: {numeral}. Allegro', seconds) for numeral, seconds in zip(('I', 'II', 'III', 'IV'), lengths)]
+        first = album_of(900, 640, 1010, 1500)
+        self.assertTrue(music.same_lengths(first, album_of(901, 641, 1012, 1495)))
+        self.assertFalse(music.same_lengths(first, album_of(930, 640, 1010, 1500)))
         self.assertFalse(music.same_lengths(first, first[:3]))
 
     def test_two_players_are_not_an_orchestra(self):
@@ -93,7 +95,7 @@ class OpenRequestTests(unittest.TestCase):
 class WordingTests(unittest.TestCase):
     def test_no_choir_is_promised_where_there_is_none(self):
         """Seen in the live app on Mahler 9."""
-        cue = '화려한 관현악과 대합창을 들어보세요.'
+        cue = '화려한 관현악과 대합창이 있는 곡입니다.'
         for title, kept in (('Mahler: Symphony No. 9 (Remastered)', False), ('Mahler: Symphony No. 2 "Resurrection"', True), ('Beethoven: Symphony No. 9', True),
                             ('Beethoven: Symphony No. 7', False), ('Beethoven: Symphonies Nos. 1-9', True), ('Fauré: Requiem', True)):
             self.assertEqual(kept, '대합창' in explain(album(1, title, 'Orchestra'), cue, False, False)['reason'], title)

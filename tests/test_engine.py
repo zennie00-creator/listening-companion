@@ -309,15 +309,15 @@ class ExplanationTests(unittest.TestCase):
     def test_cue_for_another_work_is_dropped_and_other_movement_is_marked(self):
         row = album(1, 'Mahler', 'A', 'Symphony No. 2 in C Minor: I. Allegro')
         self.assertEqual(explain(row, '교향곡 5번 4악장 도입부를 비교해 보세요.', True, True)['reason'], '')
-        cue = '4악장 도입부에서 목소리를 따라가 보세요.'
-        card = explain(row, cue, True, True)
-        self.assertEqual((card['reason'], card['explanation']['suggestion']['movement']), (cue, 'unconfirmed'))
+        card = explain(row, '4악장 도입부에서 목소리를 따라가 보세요.', True, True)
+        self.assertEqual(('', 'unconfirmed'), (card['reason'], card['explanation']['suggestion']['movement']))
+        self.assertTrue(card['listen'].startswith('4악장 도입부에서 '))
         first = explain(row, '1악장 도입부에서 저음 현을 따라가 보세요.', True, True)
         self.assertEqual(first['explanation']['suggestion']['movement'], 'confirmed')
 
     def test_sound_verdict_is_removed_without_a_sound_request(self):
-        card = explain(album(1, 'A', 'B'), '피아노 선율을 따라가 보세요. 최고의 음질로 녹음되었습니다.', False, False)
-        self.assertEqual(card['reason'], '피아노 선율을 따라가 보세요.')
+        card = explain(album(1, 'A', 'B'), '피아노 선율이 느린 곡입니다. 최고의 음질로 녹음되었습니다.', False, False)
+        self.assertEqual(card['reason'], '피아노 선율이 느린 곡입니다.')
 
     def test_review_of_another_work_is_not_evidence_for_this_track(self):
         base = album(1387028462, 'Beethoven: Symphonies Nos. 1–9', 'LSO & Haitink', verifiedComposer='beethoven')

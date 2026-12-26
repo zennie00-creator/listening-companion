@@ -4,7 +4,6 @@ import threading
 import time
 import json
 import re
-import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import lru_cache
@@ -70,11 +69,61 @@ def recording_options(direction, exclude):
 _DISCOVERY = ContextVar('discovery_budget', default=None)
 
 
+class AppleLimit(MusicError):
+    """The app has asked Apple as often as it may for now. Asking again at once would not help."""
+
+    @classmethod
+    def after(cls, seconds):
+        return cls(f'Apple이 안내하는 조회 한도(1분에 약 20회)에 이르러 더 찾지 않았습니다. {seconds}초쯤 뒤 다시 시도해 주세요.')
+
+
+REQUEST_CALLS = 18  # For one recommendation, refused calls and repeats included.
+
+
+class AppleGate:
+    """One for the whole app: at most `limit` questions to Apple in any `seconds`, and none that was answered within the hour.
+
+    Apple documents about 20 calls a minute and advises caching search and lookup answers."""
+
+    def __init__(self, limit=20, seconds=60, remember=3600, size=500):
+        self.limit, self.seconds, self.remember, self.size = limit, seconds, remember, size
+        self.lock, self.asked, self.answers = threading.Lock(), [], {}
+
+    def take(self):
+        with self.lock:
+            now = time.monotonic()
+            self.asked = [at for at in self.asked if now - at < self.seconds]
+            if len(self.asked) >= self.limit:
+                return False
+            self.asked.append(now)
+            return True
+
+    def wait_for(self, calls):
+        """Seconds until this many more questions may be asked."""
+        with self.lock:
+            now = time.monotonic()
+            recent = [at for at in self.asked if now - at < self.seconds]
+            over = len(recent) + calls - self.limit
+            return max(1, round(self.seconds - (now - recent[min(over, len(recent)) - 1]))) if recent and over > 0 else 0
+
+    def answer(self, key):
+        with self.lock:
+            at, response = self.answers.get(key, (0, None))
+            return response if response is not None and time.monotonic() - at < self.remember else None
+
+    def keep(self, key, response):
+        with self.lock:
+            self.answers.pop(key, None)
+            self.answers[key] = time.monotonic(), response
+            while len(self.answers) > self.size:
+                self.answers.pop(next(iter(self.answers)))
+
+
 @contextmanager
-def discovery_budget(seconds=30):
+def discovery_budget(seconds=30, gate=None):
     start = time.monotonic()
     events = []
-    token = _DISCOVERY.set({'start': start, 'deadline': start + seconds, 'brainz_failed': False, 'calls': 0, 'events': events})
+    token = _DISCOVERY.set({'start': start, 'deadline': start + seconds, 'brainz_failed': False, 'calls': 0, 'events': events, 'gate': gate})
     try:
         yield events
     finally:
@@ -92,6 +141,20 @@ def catalogue_get(url, **kwargs):
     params = kwargs['params']
     query = params.get('query') or params.get('term') or params.get('id', '')
     state = _DISCOVERY.get()
+    gate = state and state['gate'] if urlsplit(url).hostname == 'itunes.apple.com' else None
+    key = (url, tuple(sorted((name, str(value)) for name, value in params.items())))
+    if gate:
+        known = gate.answer(key)
+        if known is not None:
+            discovery_event(urlsplit(url).path, query=query, status='answered before')
+            return known
+    if state is not None and state['calls'] >= REQUEST_CALLS:
+        discovery_event('request call limit', query=query)
+        raise AppleLimit(f'한 번의 추천에 쓰는 카탈로그 조회 수({REQUEST_CALLS}회)를 다 써서 더 찾지 않았습니다.')
+    if gate:
+        if not gate.take():
+            discovery_event('apple minute limit', query=query)
+            raise AppleLimit.after(gate.wait_for(REQUEST_CALLS // 2))
     if state is not None:
         state['calls'] += 1
     try:
@@ -100,14 +163,9 @@ def catalogue_get(url, **kwargs):
         discovery_event(urlsplit(url).path, query=query, status=type(error).__name__, timeout=kwargs['timeout'])
         raise
     discovery_event(urlsplit(url).path, query=query, status=response.status_code, timeout=kwargs['timeout'])
-    if state is not None and response.status_code == 403:
-        state['refused'] = state.get('refused', 0) + 1
+    if gate and response.ok:
+        gate.keep(key, response)
     return response
-
-
-def refused_calls():
-    state = _DISCOVERY.get()
-    return state.get('refused', 0) if state else 0
 
 
 def catalogue_calls():
@@ -305,6 +363,8 @@ def apple_search(query, entity, limit=0):
             raise ValueError('Unknown catalogue response')
         discovery_event('Apple rows', count=len(rows['results']))
         return rows['results']
+    except AppleLimit:
+        raise
     except (requests.RequestException, ValueError):
         raise CatalogueRefused('Apple 카탈로그에 연결하지 못했습니다. 주소 직접 연결도 사용할 수 있습니다.') from None
 
@@ -341,6 +401,8 @@ def collection_metadata(albums):
                                 params={'country': 'us', 'id': ','.join(ids)}, timeout=discovery_timeout(15, 6))
         response.raise_for_status()
         rows = response.json()['results']
+    except AppleLimit:
+        raise
     except (requests.RequestException, KeyError, ValueError, TypeError):
         raise CatalogueRefused('발매본 정보를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.') from None
     verified = {}
@@ -398,7 +460,7 @@ def track_experiment(track, orchestral=False):
 
 
 def track_lengths(albums):
-    """{album id: {movement: seconds}} for the work that each album was matched on. One question for all."""
+    """{album id: [(track name, seconds)]} for the work that each album was matched on. One question for all."""
     import requests
     ids = {album_identity(a['id']): a for a in albums if a.get('provider') == 'Apple Music' and a.get('matchedTrack')}
     if len(ids) < 2:
@@ -413,16 +475,25 @@ def track_lengths(albums):
     found = {}
     for row in rows:
         album = ids.get(str(row.get('collectionId')))
-        stem = re.match(r'.*?\bno\.?\s*\d+', (album or {}).get('matchedTrack') or '', re.I)
-        if stem and row.get('kind') == 'song' and row.get('trackTimeMillis') and contains_name(row.get('trackName') or '', stem[0]):
-            found.setdefault(album['id'], []).append(row['trackTimeMillis'] / 1000)
+        track = (album or {}).get('matchedTrack') or ''
+        stem = re.match(r'.*?\bno\.?\s*\d+', track, re.I)
+        stem = stem[0] if stem else track.rsplit(': ', 1)[0]
+        if stem and row.get('kind') == 'song' and row.get('trackTimeMillis') and contains_name(row.get('trackName') or '', stem):
+            found.setdefault(album['id'], []).append((row['trackName'], row['trackTimeMillis'] / 1000))
     return found
+
+
+def movement_length(tracks, number):
+    """Seconds of one movement, when exactly one track is that movement. A movement split over tracks has no length here."""
+    numeral = {1: 'I', 2: 'II', 3: 'III', 4: 'IV', 5: 'V', 6: 'VI'}.get(number, '-')
+    found = [seconds for name, seconds in tracks if re.search(rf':\s*{numeral}\s*[.:]', name)]
+    return found[0] if len(found) == 1 else None
 
 
 def same_lengths(one, other):
     """Every movement lasts the same within one per cent and a few seconds: two pressings of one recording.
     A performer's new recording of a long work differs somewhere."""
-    return len(one) == len(other) >= 3 and all(abs(a - b) <= max(4, .012 * max(a, b)) for a, b in zip(one, other))
+    return len(one) == len(other) >= 3 and all(abs(a - b) <= max(4, .012 * max(a, b)) for (_, a), (_, b) in zip(one, other))
 
 
 def release_track(album, artist, titles=()):
@@ -602,15 +673,14 @@ PSEUDONYMS = re.compile(r'Alberto Lizzio|Alfred Scholz|Henry Adolph', re.I)
 
 
 def patiently(ask, *args):
-    """One request decides everything here, so a random refusal is asked again, up to three times in all."""
-    for _ in range(2):
-        try:
-            return ask(*args)
-        except CatalogueRefused:
-            if remaining_discovery_time() < 6:
-                raise
-            time.sleep(.7)
-    return ask(*args)
+    """One request decides everything here, so a random refusal is asked again, once, a second later."""
+    try:
+        return ask(*args)
+    except CatalogueRefused:
+        if remaining_discovery_time() < 6:
+            raise
+        time.sleep(1)
+        return ask(*args)
 
 
 def catalogue_recordings(composer, title):

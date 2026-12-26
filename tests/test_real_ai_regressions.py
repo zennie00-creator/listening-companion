@@ -16,7 +16,7 @@ class RealPlanTests(unittest.TestCase):
         self.assertEqual('', explain(brahms, '듀다멜이 지휘한 말러 교향곡 4번의 활기찬 해석입니다.', False, True)['reason'])
         mahler = album(2, 'Mahler: Symphony No. 7', 'The Cleveland Orchestra & Pierre Boulez')
         self.assertEqual('', explain(mahler, '부레즈 지휘의 쇼스타코비치 7번 심포니 정교한 연주.', False, True)['reason'])
-        cue = '베토벤을 의식한 브람스의 마지막 악장을 들어 보세요.'
+        cue = '베토벤을 의식한 브람스의 교향곡입니다.'
         self.assertEqual(cue, explain(brahms, cue, False, True)['reason'])
 
     def test_prose_names_composers_without_reading_ordinary_words(self):
@@ -117,9 +117,9 @@ class NamedPerformerTests(unittest.TestCase):
         from listening.explanation import explain
         album = dict(id='itunes-us-1', title='Rachmaninov: Piano Concertos No. 1-4', provider='Apple Music',
                      artists='Vladimir Ashkenazy, André Previn & London Symphony Orchestra')
-        for reason, kept in (('아쉬케나지의 음색을 들어 보세요. 피에르 불레즈, 래틀, 바렌보임과는 다른 느낌을 줍니다.', '아쉬케나지의 음색을 들어 보세요.'),
-                             ('빈 필과 다른 현의 색을 들어 보세요.', '빈 필과 다른 현의 색을 들어 보세요.'),
-                             ('2악장의 선율을 들어 보세요.', '2악장의 선율을 들어 보세요.')):
+        for reason, kept in (('아쉬케나지가 고른 협주곡입니다. 피에르 불레즈, 래틀, 바렌보임과는 다른 느낌을 줍니다.', '아쉬케나지가 고른 협주곡입니다.'),
+                             ('빈 필과 다른 현의 색입니다.', '빈 필과 다른 현의 색입니다.'),
+                             ('느린 선율이 중심인 곡입니다.', '느린 선율이 중심인 곡입니다.')):
             self.assertEqual(kept, explain(album, reason, False, False)['reason'])
 
 

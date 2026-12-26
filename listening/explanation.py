@@ -52,6 +52,7 @@ def _same_performers(reason, album):
 
 def _other_work(reason, track):
     named = set(re.findall(r'(?:교향곡|협주곡|소나타|사중주)\s*(?:제\s*)?(\d+)\s*번', reason))
+    named |= set(re.findall(r'\b(?:symphony|concerto|sonata|quartet)\s+no[.]?\s*(\d+)', reason, re.I))
     actual = set(re.findall(r'\b(?:symphony|concerto|sonata|quartet)\s+no[.]?\s*(\d+)', track, re.I))
     return bool(named and actual and not named & actual)
 
@@ -75,36 +76,120 @@ def _voices(reason, album):
     return ' '.join(kept)
 
 
-def _movement(reason, track):
-    """'confirmed' if the cue's movement is the verified track, else 'unconfirmed'."""
-    named = {int(n) for n in re.findall(r'(\d+)\s*악장', reason)}
+def _movement(spot, album):
+    """'confirmed' if the movement or piece a cue names is on the album as far as the catalogue shows, else 'unconfirmed'."""
+    named = {int(n) for n in re.findall(r'(\d+)\s*악장', spot)}
+    piece = re.search(r'[〈<《]([^〉>》]+)[〉>》]', spot)
+    if piece and re.search(r'[a-z]', piece[1], re.I) and music.normalize(piece[1]) not in music.normalize(_catalogue_text(album)):
+        return 'unconfirmed'
     if not named:
         return ''
-    numeral = re.search(r':\s*([ivIV]{1,3})\s*[.:]', track)
+    numeral = re.search(r':\s*([ivIV]{1,3})\s*[.:]', album.get('matchedTrack') or '')
     return 'confirmed' if numeral and _ROMAN.get(numeral[1].lower()) in named else 'unconfirmed'
 
 
-_SPOT = re.compile(r'\d\s*악장|[〈<《]|피날레|도입|서주|첫머리|클라이맥스|종결|코다|주제|전개부|재현부|프레이즈|독주|솔로|악구|구절|\btheme\b')
+# What an AI says happens in the music has been wrong too often: it had strings and a horn open Rachmaninoff's second
+# concerto, which opens with the piano alone. So only the place and the instruments are kept, as something to listen for.
+_WHERE = ((r'도입|서주|첫머리|첫\s*부분|초반|시작', '도입부'), (r'중간|중반', '중간부'), (r'후반|후미|끝부분|마지막\s*부분|종결|코다|피날레', '후반부'))
+_ORCHESTRAL = re.compile(r'orche?st|philharm|symphon|sinfon|staatskapelle|concerto|관현악|교향곡|협주곡', re.I)
+_INSTRUMENTS = {  # name shown: (as an AI writes it, as a catalogue names a work for it)
+    '피아노': (r'피아노', r'\bpiano\b'), '하프시코드': (r'하프시코드|쳄발로', r'harpsichord'), '오르간': (r'오르간', r'\borgan\b'), '기타': (r'기타(?!\s*등)', r'guitar'),
+    '색소폰': (r'색소폰', r'\bsax'), '독주 바이올린': (r'독주\s*바이올린|바이올린\s*독주', r'violin concerto'), '바이올린': (r'바이올린', r'\bviolin|(?:piano|string) (?:trio|quartet|quintet)'),
+    '비올라': (r'비올라', r'\bviola\b|(?:string|piano) (?:quartet|quintet)'), '첼로': (r'첼로', r'\bcello|(?:piano|string) (?:trio|quartet|quintet)'),
+    '플루트': (r'플루트', r'\bflute'), '오보에': (r'오보에', r'\boboe'), '잉글리시 호른': (r'잉글리시\s*호른', r'english horn'), '클라리넷': (r'클라리넷', r'clarinet'),
+    '바순': (r'바순|파곳', r'bassoon'), '호른': (r'(?<!잉글리시 )(?<!잉글리시)호른', r'\bhorn (?:concerto|trio|sonata)'), '트럼펫': (r'트럼펫', r'trumpet'),
+    '현악': (r'(?<!관)(?:현악|현(?=[과의을은이\s,]))|저현', r'string (?:trio|quartet|quintet|sextet)'), '목관': (r'목관', r'wind quintet'), '금관': (r'금관', r'brass'), '타악기': (r'타악|팀파니|심벌', r'percussion')}
+# A symphony or concerto may be asked for these without its title naming them. The others need the title or the credit.
+_IN_ORCHESTRA = {'바이올린', '비올라', '첼로', '플루트', '오보에', '잉글리시 호른', '클라리넷', '바순', '호른', '트럼펫', '현악', '목관', '금관', '타악기'}
+
+
+def _catalogue_text(album):
+    return ' '.join(str(album.get(field) or '') for field in ('title', 'matchedTrack', 'verifiedWork', 'artists', 'matchedArtists'))
+
+
+def _instruments(text, album):
+    """The instruments a text names, as far as the kind of work or its credits make them likely."""
+    known = _catalogue_text(album)
+    orchestral = _ORCHESTRAL.search(known)
+    found = [name for name, (korean, english) in _INSTRUMENTS.items()
+             if re.search(korean, text) and (re.search(english, known, re.I) or orchestral and name in _IN_ORCHESTRA)]
+    return [name for name in found if not (name == '바이올린' and '독주 바이올린' in found)]
+
+
+def _place(text):
+    """Where in the composition a text points: piece, movement, section, part. '' when it points nowhere."""
+    piece = re.search(r'[〈<《][^〉>》]+[〉>》]', text)
+    rest = text.replace(piece[0], ' ') if piece else text
+    quoted = re.search(r"‘[^’]+’|'[^']+'", rest)
+    work = re.search(r'(?:교향곡|협주곡|소나타|사중주|삼중주)\s*(?:제\s*)?\d+\s*번', rest)
+    movement = re.search(r'\d+\s*악장|(?:느린|마지막)\s*악장', rest)
+    variation = re.search(r'변주\s*(\d+)|(\d+)\s*번째\s*변주|\bvariation\s*(\d+)', rest, re.I)
+    aria = re.search(r'아리아|\baria\b', rest, re.I)
+    part = next((name for pattern, name in _WHERE if re.search(pattern, rest)), '')
+    return ' '.join(filter(None, (piece and piece[0], work and work[0], movement and movement[0], quoted and quoted[0],
+                                  variation and f"변주 {next(filter(None, variation.groups()))}", not variation and aria and '아리아', part)))
+
+
+def invitation(place, instruments=()):
+    """Something to try while listening. It states nothing about the music."""
+    if len(instruments) > 1:
+        return f"{place}에서 {', '.join(instruments)} 소리를 찾아보고, 서로 어떻게 이어지는지 들어보세요."
+    if instruments:
+        return f'{place}에서 {instruments[0]} 소리를 찾아 들어보세요.'
+    return f'{place}에서 귀에 들어오는 소리 하나를 골라, 어떻게 이어지는지 따라가 보세요.'
 
 
 def listening_spot(listen, album):
-    """The plan's hint on where to listen in the composition. It may stand beside any performance of that composition,
-    so it is dropped when it names a performer, judges a sound, or points at no particular place."""
+    """The plan's hint on where to listen, turned into an invitation. The AI's account of what happens there is left out,
+    and the hint is dropped when it names a performer or another work, or points at no particular place."""
     text = unrated(_supported(listen))
-    if not text or performers_in(text) or not _SPOT.search(text):
+    if not text or performers_in(text):
         return ''
-    text = _voices(_same_composer(text, album), album)
-    return '' if _other_work(text, album.get('matchedTrack') or album['title']) else text
+    text = _same_composer(text, album)
+    place = _place(text)
+    if not place or _other_work(text, album.get('matchedTrack') or album['title']):
+        return ''
+    return invitation(place, _instruments(text, album))
+
+
+def _is_cue(sentence):
+    return bool(_ACTION.search(sentence) or _place(sentence))
+
+
+_ADDED = re.compile(r'더해진|더한|포함된|포함한|합류한|가세한|편성')
+
+
+def _known_line_up(reason, album):
+    """Drop sentences that say who plays, such as '첼로가 더해진 재즈', unless the catalogue shows that instrument."""
+    def unknown(sentence):
+        named = {name for name, (korean, _) in _INSTRUMENTS.items() if re.search(korean, sentence)} - {'바이올린'}
+        return _ADDED.search(sentence) and named - set(_instruments(sentence, album))
+    kept = [s for s in re.split(r'(?<=[.!?。])\s+', reason) if not unknown(s)]
+    return ' '.join(kept)
+
+
+def shared_spot(cues, albums):
+    """One place for every album in a comparison: the first usable cue, or else where the work begins."""
+    for cue in cues:
+        for album in albums:
+            spot = listening_spot(cue, album)
+            if spot:
+                return spot
+    numbered = any(re.search(r':\s*[IVX]+\s*[.:]', album.get('matchedTrack') or '') for album in albums)
+    return invitation('1악장 도입부' if numbered else '곡의 도입부')
 
 
 def explain(album, reason, audio, orchestral, listen=None):
     """Return the card fields for one selected album without changing its identity.
 
-    reason says why the album fits, listen where to listen. A plan without 'listen' mixed both in its reason."""
+    reason says why the album fits, listen where to listen. Sentences about a place in the music never count as a reason."""
     track = album.get('matchedTrack') or ''
-    spot = listening_spot(listen, album) if listen else ''
-    text = music.listening_cue(reason) if audio and listen is None else unrated(_supported(reason))
-    text = _voices(_same_performers(_same_composer(text, album), album), album) if text else text
+    sentences = re.split(r'(?<=[.!?。])\s+', (reason or '').strip())
+    if listen is None:
+        listen = ' '.join(s for s in sentences if _is_cue(s))
+    spot = listening_spot(listen, album)
+    text = unrated(_supported(' '.join(s for s in sentences if not _is_cue(s))))
+    text = _known_line_up(_voices(_same_performers(_same_composer(text, album), album), album), album) if text else text
     if text and _other_work(text, track or album['title']):
         music.discovery_event('listening cue names another work', id=album['id'])
         text = ''
@@ -118,7 +203,7 @@ def explain(album, reason, audio, orchestral, listen=None):
         if evidence:
             card['recordingEvidence'] = evidence
 
-    elif track and not spot and (not text or listen is not None):
+    elif track and not spot:
         card['listeningPoint'] = GENERAL + music.track_experiment(track, orchestral)
 
     facts = [dict(kind='release', value=album['title'], source=album.get('provider', ''))]
@@ -134,7 +219,7 @@ def explain(album, reason, audio, orchestral, listen=None):
         unverified.append('sound')
     card['explanation'] = dict(
         facts=facts,
-        suggestion=dict(text=spot or text, origin='ai', movement=_movement(spot or text, track)) if spot or text else
+        suggestion=dict(text=spot or text, origin='ai', movement=_movement(spot, album)) if spot or text else
         dict(text=card.get('listeningPoint', ''), origin='rule' if track else 'reference', movement=''),
         review_covers_track=covers, unverified=unverified + ['playback'])
     return card

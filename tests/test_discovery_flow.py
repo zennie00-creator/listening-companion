@@ -166,7 +166,7 @@ class DiscoveryFlow(unittest.TestCase):
         cards = app.session_state['recommendations']['albums']
         self.assertEqual([a['title'] for a in cards], ['Mahler 2','Other','Third'])
         self.assertEqual(cards[0]['reason'], '')
-        self.assertTrue(cards[1]['reason'])
+        self.assertTrue(cards[1]['listen'].startswith('4악장에서 '))
         self.assertTrue(any('독립 자료에서 확인하지 못했습니다' in w.value for w in app.caption))
         self.assertEqual(planner.call_count, 2)
         self.assertNotIn('Mahler 5', [c.args[0] for c in catalogue.call_args_list])
@@ -186,8 +186,8 @@ class DiscoveryFlow(unittest.TestCase):
         with patch('listening.music.ai_json', side_effect=[initial,{'clarification':'추가 후보 없음','searches':[]}]), \
              patch('listening.music.discover_album',side_effect=lookup) as catalogue:
             self.submit(app,'새 관현악 음반을 듣고 싶어요.','클래식')
-        # A refused lead is asked twice more, after the others, and then reported once.
-        self.assertEqual(sorted(c.args[0] for c in catalogue.call_args_list), ['Bad'] * 3 + ['Bad2'] * 3 + ['First'])
+        # A refused lead is asked once more, after the others, and then reported once.
+        self.assertEqual(sorted(c.args[0] for c in catalogue.call_args_list), ['Bad'] * 2 + ['Bad2'] * 2 + ['First'])
         self.assertEqual(app.session_state['recommendations']['errors'], ['catalogue failure'])
         # With an album on screen, a failed catalogue is a detail, not a warning.
         self.assertEqual([], [w.value for w in app.warning])
