@@ -1,7 +1,7 @@
 """Responses API replies that must not become a recommendation. No network."""
 import json
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import requests
 
@@ -35,8 +35,11 @@ BAD = {
 
 class ReplyTests(unittest.TestCase):
     def answer(self, payload, ok=True, status=200):
-        response = Mock(ok=ok, status_code=status)
+        response = MagicMock(ok=ok, status_code=status)
         response.json = Mock(return_value=payload)
+        kind = 'response.' + (payload['status'] if isinstance(payload, dict) and 'status' in payload else 'failed')
+        response.iter_lines = lambda: iter([b'data: ' + json.dumps(dict(type=kind, response=payload)).encode()])
+        response.__enter__.return_value = response
         return patch('requests.post', return_value=response)
 
     def test_finished_reply_is_read_for_both_models(self):
@@ -66,6 +69,38 @@ class ReplyTests(unittest.TestCase):
             music.ai_json('k', 'm', '', {})
         with patch('requests.post', side_effect=requests.Timeout), self.assertRaises(MusicError):
             music.ai_json('k', 'm', '', {})
+
+    def stream(self, *events):
+        lines = [b'data: ' + json.dumps(event).encode() for event in events]
+        response = MagicMock(ok=True, status_code=200)
+        response.iter_lines = lambda: iter(lines)
+        response.__enter__.return_value = response
+        with music.discovery_budget() as trace, patch('requests.post', return_value=response) as post:
+            try:
+                return music.plan_searches('k', 'gpt-6-luna', '재즈', '', [], []), trace, post
+            except music.AIReplyError as error:
+                return error.kind, trace, post
+
+    def test_streamed_plan_uses_the_same_checks(self):
+        delta = dict(type='response.output_text.delta', delta=json.dumps(PLAN))
+        plan, trace, post = self.stream(delta, dict(type='response.completed', response=reply()))
+        self.assertEqual((PLAN['searches'], None), (plan['searches'], plan.get('partial')))
+        self.assertIn('gpt-6-luna', [e.get('model') for e in trace])
+        body = post.call_args.kwargs['json']
+        self.assertEqual((2600, True, {'effort': 'none'}), (body['max_output_tokens'], body['stream'], body['reasoning']))
+
+        cut = dict(type='response.incomplete', response=dict(status='incomplete', incomplete_details=dict(reason='max_output_tokens')))
+        self.assertTrue(self.stream(delta, cut)[0]['partial'])  # Complete leads are kept and marked.
+        filtered = dict(cut, response=dict(status='incomplete', incomplete_details=dict(reason='content_filter')))
+        for kind, events in {
+            'incomplete': [cut], 'filtered': [delta, filtered],
+            'failed': [delta, dict(type='response.failed', response=dict(status='failed'))],
+            'refusal': [delta, dict(type='response.refusal.delta', delta='no')],
+            'format': [dict(type='response.output_text.delta', delta='[1]'), dict(type='response.completed')],
+        }.items():
+            with self.subTest(kind=kind):
+                self.assertEqual(kind, self.stream(*events)[0])
+        self.assertEqual('failed', self.stream(delta, dict(type='error', message='x'))[0])
 
 
 if __name__ == '__main__':

@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from listening.music import MusicError, recording_options
+from listening.music import CatalogueRefused, MusicError, recording_options
 from listening.store import Store
 
 
@@ -50,7 +50,7 @@ class DiscoveryFlow(unittest.TestCase):
         original=self.store.save('note',dict(content='기존 합성 원문'))
         with patch('listening.music.ai_json',return_value={'searches':[dict(term='Jupiter', artist='Mackerras',option=1)]}):
             self.submit(app,'Mozart Jupiter album recommended by audiophiles','클래식')
-        next(w for w in app.button if w.label=='이 음반으로 감상 남기기').click().run()
+        app.button(key='pick_recommend_'+data['id']).click().run()
         content='총주 뒤에 남는 잔향과 현악 선율을 따로 들었다.\n'*100
         next(w for w in app.text_area if w.label=='감상').set_value(content)
         next(w for w in app.button if w.label=='감상 저장하기').click().run()
@@ -70,6 +70,39 @@ class DiscoveryFlow(unittest.TestCase):
         self.assertIn(content,[r['note']['content'] for r in self.store.revisions('note',saved['id'])])
         details=json.loads(updated['albumDetails'])
         self.assertEqual((details['url'], details.get('artwork')), (data['url'], data['artwork']))
+
+    def test_open_request_groups_directions_and_states_their_basis(self):
+        self.store.save('note', dict(content='합성 취향'))
+        searches = [dict(term=f'T{i}', albumTitle=f'T{i}', artist=f'Artist {i}', direction=d)
+                    for i, d in enumerate(('new', 'close', 'step', 'close'))]
+        def found(title, artist, *_):
+            return [dict(id='itunes-us-90' + title[1:], title=title, artists=artist, provider='Apple Music',
+                         url='https://music.apple.com/us/album/90' + title[1:])]
+        for enabled, basis in ((False, '이번 요청만'), (True, '동의한 내 기록')):
+            app = self.start()
+            next(w for w in app.checkbox if w.label.startswith('내 감상')).set_value(enabled)
+            with patch('listening.music.ai_json', return_value=dict(scope='discovery', searches=searches)), \
+                    patch('listening.music.discover_album', side_effect=found):
+                self.submit(app, '뭘 들을지 모르겠어요.', '재즈')
+            text = [w.value for w in app.markdown]
+            heads = [t for t in text if t.startswith('#### ')]
+            self.assertEqual(heads[:3], ['#### 요청에 가까운 음악', '#### 한 걸음 더', '#### 새로운 방향'])
+            self.assertTrue(any(basis in w.value for w in app.caption))
+            self.assertEqual(len(app.session_state['recommendations']['albums']), 4)
+
+    def test_roon_group_folds_the_rest_and_says_what_is_unverified(self):
+        app = self.start()
+        card = dict(id='itunes-us-1', title='T', artists='A', url='https://music.apple.com/us/album/1', provider='Apple Music')
+        with patch('listening.music.ai_json', return_value=dict(scope='discovery', searches=[dict(term='T', artist='A', albumTitle='T')])), \
+                patch('listening.music.discover_album', return_value=[card]):
+            self.submit(app, '뭘 들을지 모르겠어요.', '재즈')
+        self.assertFalse(any('Roon' in w.value for w in app.markdown))
+        app.session_state['recommendations']['local'] = [dict(title=f'R{i}', credits='C') for i in range(8)]
+        app.run()
+        self.assertFalse(app.exception)
+        self.assertTrue(any('소장 여부와 녹음 시기는 미확인' in w.value for w in app.caption))
+        self.assertTrue(any('2장 더 보기' in w.label for w in app.expander))
+        self.assertEqual(sum(w.value.startswith('R') for w in app.text), 8)
 
     def test_failure_then_identical_retry(self):
         app=self.start()
@@ -122,7 +155,7 @@ class DiscoveryFlow(unittest.TestCase):
             {'term':'Third','albumTitle':'Third','artist':'Third Conductor',
              'reason':'도입부 금관이 들어온 뒤 현악을 따라가 보세요.'},
         ]}
-        def resolve(title, artist, lookup):
+        def resolve(title, artist, *_):
             ident = {'Mahler 2':1707376711,'Mahler 5':199992897,'Other':900001,'Third':900002}[title]
             return [dict(id=f'itunes-us-{ident}',title=title,artists=artist,
                          url=f'https://music.apple.com/us/album/{ident}',provider='Apple Music')]
@@ -133,7 +166,7 @@ class DiscoveryFlow(unittest.TestCase):
         cards = app.session_state['recommendations']['albums']
         self.assertEqual([a['title'] for a in cards], ['Mahler 2','Other','Third'])
         self.assertEqual(cards[0]['reason'], '')
-        self.assertTrue(cards[1]['reason'])
+        self.assertTrue(cards[1]['listen'].startswith('4악장에서 '))
         self.assertTrue(any('독립 자료에서 확인하지 못했습니다' in w.value for w in app.caption))
         self.assertEqual(planner.call_count, 2)
         self.assertNotIn('Mahler 5', [c.args[0] for c in catalogue.call_args_list])
@@ -145,10 +178,16 @@ class DiscoveryFlow(unittest.TestCase):
             {'term':'Bad2','artist':'Third artist','albumTitle':'Bad2'}]}
         first = dict(id='itunes-us-1001',title='First',artists='First artist',
                      url='https://music.apple.com/us/album/1001')
+        def lookup(title, *_):
+            if title == 'First':
+                return [first]
+            raise CatalogueRefused('catalogue failure')
         app=self.start()
         with patch('listening.music.ai_json', side_effect=[initial,{'clarification':'추가 후보 없음','searches':[]}]), \
-             patch('listening.music.discover_album',side_effect=[[first],MusicError('catalogue failure'),MusicError('catalogue failure')]):
+             patch('listening.music.discover_album',side_effect=lookup) as catalogue:
             self.submit(app,'새 관현악 음반을 듣고 싶어요.','클래식')
+        # A refused lead is asked once more, after the others, and then reported once.
+        self.assertEqual(sorted(c.args[0] for c in catalogue.call_args_list), ['Bad'] * 2 + ['Bad2'] * 2 + ['First'])
         self.assertEqual(app.session_state['recommendations']['errors'], ['catalogue failure'])
         # With an album on screen, a failed catalogue is a detail, not a warning.
         self.assertEqual([], [w.value for w in app.warning])

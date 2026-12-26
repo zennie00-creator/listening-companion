@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 from listening.store import Store
 
+CURATED = 13  # Albums in the review comparison on the same page.
 HAS_STREAMLIT = importlib.util.find_spec('streamlit') is not None
 
 
@@ -53,20 +54,34 @@ class UITests(unittest.TestCase):
         self.assertEqual([w.value for w in at.subheader].count('Mozart: Symphony No. 41'), 3)
         for recording in options:
             self.assertTrue(any(w.value.startswith('음반 · ' + recording['title']) for w in at.caption))
-            self.assertTrue(any(recording['matchedTrack'] in w.value for w in at.caption))
         self.assertTrue(any('BBC Music Magazine Awards' in w.value for w in at.markdown))
         self.assertEqual(len([w for w in at.button if w.label == '이 음반으로 감상 남기기']), 3)
         self.assertFalse(any('맞는 음반을 확인하지 못' in w.value for w in at.info))
+        self.assertEqual(len([w for w in at.caption if w.value.startswith('Roon 검색어 · ')]), 3 + CURATED)
 
+    def test_direct_korean_search_uses_catalogue_spelling_then_original(self):
+        row = dict(id='itunes-us-1', title='Mahler: Symphony No. 2', artists='Gilbert Kaplan', provider='Apple Music',
+                   url='https://music.apple.com/us/album/1', country='US')
+        # Different queries, because direct searches are cached between runs.
+        for replies, terms, typed in [([[row]], ['Mahler Symphony No. 2'], '말러 교향곡 2번'),
+                                      ([[], [row]], ['Brahms Symphony No. 4', '브람스 교향곡 4번'], '브람스 교향곡 4번')]:
+            at = self.AppTest.from_file(self.path, default_timeout=30).run()
+            with patch('listening.music.apple_albums', side_effect=replies) as lookup:
+                next(w for w in at.text_input if w.label == '음반명 · 작품 · 아티스트').set_value(typed)
+                next(w for w in at.button if w.label == '음반 검색').click().run()
+            self.assertFalse(at.exception)
+            self.assertEqual([c.args[0] for c in lookup.call_args_list], terms)
+            self.assertEqual(any('카탈로그 표기로 검색' in w.value for w in at.caption), len(terms) == 1)
     def test_cut_off_ai_reply_keeps_the_request_and_the_button_retries(self):
         direction, submit = 'Mozart Jupiter album recommended by audiophiles', '나를 위한 음반 발견하기'
         plan = {'summary': '비교', 'searches': [{'term': 'Mozart Jupiter', 'artist': 'Charles Mackerras', 'option': 1}]}
-        def reply(status):
-            return {'status': status, 'output': [{'content': [{'type': 'output_text', 'text': json.dumps(plan)}]}]}
-        with patch.dict(os.environ, {'OPENAI_API_KEY': 'unit-test'}), patch('requests.post') as post, \
-                patch('listening.music.catalogue_get', side_effect=AssertionError('no catalogue call expected')):
+        def reply(status, text=json.dumps(plan)):  # Streamed: a cut-off plan with no complete search.
+            return iter(['data: '.encode() + json.dumps(event).encode() for event in (
+                {'type': 'response.output_text.delta', 'delta': text}, {'type': 'response.' + status})])
+        with patch.dict(os.environ, {'OPENAI_API_KEY': 'unit-test'}), patch('requests.post') as post:
             post.return_value.ok = True
-            post.return_value.json.side_effect = [reply('incomplete'), reply('completed')]
+            post.return_value.__enter__.return_value = post.return_value
+            post.return_value.iter_lines.side_effect = [reply('incomplete', '{"searches": [{"term": "Moz'), reply('completed')]
             at = self.AppTest.from_file(self.path, default_timeout=30).run()
             next(w for w in at.text_area if w.label == '오늘 듣고 싶은 음악').set_value(direction)
             next(w for w in at.button if w.label == submit).click().run()
