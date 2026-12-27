@@ -10,7 +10,7 @@ from listening.verify import excluded_names
 from tests.test_engine import SOUND, album, run, search
 
 
-TRUMPET = '1악장 도입부에서 트럼펫 소리를 찾아 들어보세요.'
+START = '1악장 도입부에서 귀에 들어오는 소리 하나를 골라, 어떻게 이어지는지 따라가 보세요.'
 
 
 def by_kind(result, kind):
@@ -70,7 +70,7 @@ class CueTests(unittest.TestCase):
     row = album(1, 'Mahler: Symphony No. 5', 'Conductor & Orchestra', 'Mahler: Symphony No. 5: I. Trauermarsch')
 
     def test_a_spot_is_about_the_composition(self):
-        self.assertEqual(TRUMPET, listening_spot('1악장 첫머리의 독주 트럼펫 뒤에 총주가 들어오는 순간을 들어보세요.', self.row))
+        self.assertEqual(START, listening_spot('1악장 첫머리의 독주 트럼펫 뒤에 총주가 들어오는 순간을 들어보세요.', self.row))
         for bad in ('카라얀의 1악장 도입부를 들어보세요.', '1악장 도입부의 탁월한 녹음이 돋보입니다.', '풍부한 관현악을 즐겨 보세요.', '베토벤 교향곡 7번 2악장 주제를 들어보세요.', ''):
             self.assertEqual('', listening_spot(bad, self.row), bad)
 
@@ -79,13 +79,13 @@ class CueTests(unittest.TestCase):
         self.assertTrue(card['listeningPoint'].startswith(GENERAL))
         card = explain(self.row, '큰 편성의 관현악을 원하신 요청에 맞습니다.', False, True, '1악장 첫머리의 독주 트럼펫을 들어보세요.')
         self.assertNotIn('listeningPoint', card)
-        self.assertEqual(('큰 편성의 관현악을 원하신 요청에 맞습니다.', TRUMPET), (card['reason'], card['listen']))
+        self.assertEqual(('큰 편성의 관현악을 원하신 요청에 맞습니다.', START), (card['reason'], card['listen']))
 
     def test_a_stand_in_keeps_the_spot_but_not_the_reason(self):
         lead = dict(search('Conductor', 'x', composer='Mahler', workAliases=['Symphony No. 5']), reason='지휘자의 느린 해석이 요청에 맞습니다.',
                     listen='1악장 첫머리의 독주 트럼펫을 들어보세요.')
         result, _ = run([lead], 'discovery', '대편성 관현악 추천', {'Conductor': [dict(self.row, insteadOf='Conductor')]})
-        self.assertEqual([('', TRUMPET)], [(a['reason'], a['listen']) for a in result['albums']])
+        self.assertEqual([('', START)], [(a['reason'], a['listen']) for a in result['albums']])
 
     def test_a_stand_in_keeps_a_reason_about_the_composition(self):
         lead = dict(search('Conductor', 'x', composer='Mahler', workAliases=['Symphony No. 5']),
@@ -181,14 +181,32 @@ class ClaimTests(unittest.TestCase):
 
     def test_what_the_ai_says_happens_is_never_shown(self):
         # The concerto opens with the piano alone.
-        self.assertEqual('1악장 도입부에서 피아노, 호른, 현악 소리를 찾아보고, 서로 어떻게 이어지는지 들어보세요.',
-                         listening_spot('1악장 도입부의 현악과 호른 뒤 피아노 진입을 들어보세요.', self.concerto))
+        self.assertEqual(START, listening_spot('1악장 도입부의 현악과 호른 뒤 피아노 진입을 들어보세요.', self.concerto))
         for cue in ('1악장 첫 카덴차 뒤, 피아노와 관현악의 응답을 들어보세요.', '1악장 시작의 잔잔한 현악 위 바이올린 독주를 들어보세요.', '제1악장 코다에서 저음 현악과 금관이 함께 고조됩니다.'):
             shown = listening_spot(cue, self.concerto)
             self.assertTrue(shown.startswith('1악장'), cue)
             self.assertNotRegex(shown, ' 뒤| 위|카덴차|고조|응답|진입|독주')
 
-    def test_an_instrument_needs_support_in_the_catalogue(self):
+    def test_no_cue_names_an_instrument(self):
+        """The last paid check asked for trumpet and strings at the start of Sibelius 5, which the horns open, on nine albums."""
+        sibelius = album(1, 'Sibelius: Symphony No. 5', 'Alba Orr & Oslo Philharmonic', 'Symphony No. 5 in E-Flat Major, Op. 82: I. Tempo molto moderato')
+        self.assertEqual('〈Symphony No. 5〉 ' + START, listening_spot('〈Symphony No. 5〉 1악장 도입부, 트럼펫과 현악의 웅장함 주목', sibelius))
+        self.assertEqual('2악장' + START[7:], listening_spot('2악장 ‘플루트의 노래’에서 목관 선율을 들어보세요.', sibelius))
+        for track in (sibelius['matchedTrack'], 'Symphony No. 5: II. Andante', 'Symphony No. 5: III. Allegro'):
+            self.assertNotRegex(explain(dict(sibelius, matchedTrack=track), '', True, True, '')['listeningPoint'], '현의|현악|금관|목관|타악')
+
+    def test_the_line_on_top_is_the_apps_own(self):
+        rows = {'Somebody Trio': [album(2, 'Jazz Night', 'Somebody Trio', 'Jordu')]}
+        lead = search('Somebody Trio', 'Jazz Night')
+        with patch.object(music, 'plan_searches', return_value=dict(searches=[], summary='')):
+            result, _ = run([lead], 'discovery', '재즈 음반 추천', rows)
+            with music.discovery_budget(), patch.object(music, 'discover_album', return_value=rows['Somebody Trio']):
+                praised = select_recordings(dict(scope='discovery', summary='콘트라베이스와 심벌 소리가 돋보이는 재즈 피아노 트리오 음반 추천입니다.', searches=[lead]),
+                                            dict(direction='재즈 음반 추천', genre='', goals=[], include_heard=True), [], [], {}, False, [], 0, [], '', '', lambda note: {})
+        self.assertEqual('카탈로그에서 확인한 음반 1장입니다.', praised['plan']['summary'])
+        self.assertEqual(result['plan']['summary'], praised['plan']['summary'])
+
+    def test_a_line_up_needs_support_in_the_catalogue(self):
         guitar_trio = album(2, 'Jazz Night', 'Somebody Trio', 'Jordu')
         self.assertEqual('〈Jordu〉에서 귀에 들어오는 소리 하나를 골라, 어떻게 이어지는지 따라가 보세요.',
                          listening_spot('〈Jordu〉에서 피아노 솔로 뒤 베이스와 드럼의 주고받음을 들어보세요.', guitar_trio))
@@ -215,7 +233,7 @@ class ComparisonTests(unittest.TestCase):
 
     def test_every_album_is_heard_at_the_same_place(self):
         result = self.compare()
-        self.assertEqual('3악장 후반부에서 호른 소리를 찾아 들어보세요.', result['comparison']['listen'])
+        self.assertEqual('3악장 후반부에서 귀에 들어오는 소리 하나를 골라, 어떻게 이어지는지 따라가 보세요.', result['comparison']['listen'])
         self.assertEqual({result['comparison']['listen']}, {a['listen'] for a in result['albums']})
         self.assertFalse(any('listeningPoint' in a for a in result['albums']))
 

@@ -89,7 +89,7 @@ def _movement(spot, album):
 
 
 # What an AI says happens in the music has been wrong too often: it had strings and a horn open Rachmaninoff's second
-# concerto, which opens with the piano alone. So only the place and the instruments are kept, as something to listen for.
+# concerto, which opens with the piano alone. So only the place is kept.
 _WHERE = ((r'도입|서주|첫머리|첫\s*부분|초반|시작', '도입부'), (r'중간|중반', '중간부'), (r'후반|후미|끝부분|마지막\s*부분|종결|코다|피날레', '후반부'))
 _ORCHESTRAL = re.compile(r'orche?st|philharm|symphon|sinfon|staatskapelle|concerto|관현악|교향곡|협주곡', re.I)
 _INSTRUMENTS = {  # name shown: (as an AI writes it, as a catalogue names a work for it)
@@ -121,6 +121,8 @@ def _place(text):
     piece = re.search(r'[〈<《][^〉>》]+[〉>》]', text)
     rest = text.replace(piece[0], ' ') if piece else text
     quoted = re.search(r"‘[^’]+’|'[^']+'", rest)
+    if quoted and any(re.search(korean, quoted[0]) for korean, _ in _INSTRUMENTS.values()):
+        quoted = None
     work = re.search(r'(?:교향곡|협주곡|소나타|사중주|삼중주)\s*(?:제\s*)?\d+\s*번', rest)
     movement = re.search(r'\d+\s*악장|(?:느린|마지막)\s*악장', rest)
     variation = re.search(r'변주\s*(\d+)|(\d+)\s*번째\s*변주|\bvariation\s*(\d+)', rest, re.I)
@@ -130,12 +132,9 @@ def _place(text):
                                   variation and f"변주 {next(filter(None, variation.groups()))}", not variation and aria and '아리아', part)))
 
 
-def invitation(place, instruments=()):
-    """Something to try while listening. It states nothing about the music."""
-    if len(instruments) > 1:
-        return f"{place}에서 {', '.join(instruments)} 소리를 찾아보고, 서로 어떻게 이어지는지 들어보세요."
-    if instruments:
-        return f'{place}에서 {instruments[0]} 소리를 찾아 들어보세요.'
+def invitation(place):
+    """Something to try while listening. It names no instrument: the catalogue cannot tell which one plays where, and an AI's
+    'trumpet and strings' at the start of Sibelius 5, which the horns open, stood beside nine albums."""
     return f'{place}에서 귀에 들어오는 소리 하나를 골라, 어떻게 이어지는지 따라가 보세요.'
 
 
@@ -149,7 +148,7 @@ def listening_spot(listen, album):
     place = _place(text)
     if not place or _other_work(text, album.get('matchedTrack') or album['title']):
         return ''
-    return invitation(place, _instruments(text, album))
+    return invitation(place)
 
 
 def _is_cue(sentence):
@@ -199,12 +198,12 @@ def explain(album, reason, audio, orchestral, listen=None):
     if audio:
         card['soundRequested'] = True
         if track and not spot and not card.get('listeningPoint'):
-            card['listeningPoint'] = GENERAL + music.track_experiment(track, orchestral)
+            card['listeningPoint'] = GENERAL + music.track_experiment(track)
         if evidence:
             card['recordingEvidence'] = evidence
 
     elif track and not spot:
-        card['listeningPoint'] = GENERAL + music.track_experiment(track, orchestral)
+        card['listeningPoint'] = GENERAL + music.track_experiment(track)
 
     facts = [dict(kind='release', value=album['title'], source=album.get('provider', ''))]
     if track:

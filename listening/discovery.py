@@ -10,12 +10,12 @@ from . import music
 from .candidates import Candidate, local_group
 from .ensemble import PIANO_GROUPS, ensemble_requested, ensemble_verdict
 from .experience import album_identity
-from .explanation import explain, shared_spot, unrated
+from .explanation import explain, shared_spot
 from .identity import catalogue_words, composer_key, edition_keys, performer_key, reference_work_keys, shared_edition, soloists, work_keys
 from .links import MusicError
 from .query import catalogue_english, composers_in
 from .requested import (about_the_music, asks_period, claims_session, named_work, only_names_work, recorded_span, requested_count, requested_years, supported_reason, undated_lead, without_interpretation, work_version,
-                        without_count, year_fits)
+                        year_fits)
 from .store import now
 from .verify import another_composer, asked_performers, asked_work, asked_works, check_work, composers_named, credited, excluded_names, names_nothing, title_of
 
@@ -342,6 +342,8 @@ def album_counts(result):
 def select_recordings(plan, request, notes, reactions, previous, more, seen, round_index, history,
                       api_key, model, note_to_album, local=None):
     errors, pool, rejected = [], [], []
+    if not any('named' in s for s in plan['searches']):
+        plan = dict(plan, summary='')  # The AI's own line may praise a sound nobody has checked. The app writes this line.
     prior_keys = set(previous.get('seenEditions', [])) if more else set()
     shown_before = previous.get('shown', []) if more else []
     excluded_ids, excluded_keys = exclusions(request, notes, reactions, seen, prior_keys, note_to_album)
@@ -709,7 +711,7 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
     apart = Counter(a['direction'] for a in albums if a.get('direction') in APART)
     passed = [a for a in albums if a.get('direction') not in APART][:limit]
     confirmed, albums = len(passed), passed + [a for a in albums if a.get('direction') in APART]
-    plan = dict(plan, summary=unrated(without_count(plan.get('summary'))) or (f'카탈로그에서 확인한 음반 {confirmed}장입니다.' if confirmed else '요청에 맞는 음반을 찾아봤습니다.'))
+    plan = dict(plan, summary=plan['summary'] or (f'카탈로그에서 확인한 음반 {confirmed}장입니다.' if confirmed else '요청에 맞는 음반을 찾아봤습니다.'))
     for album in albums:
         if dated_request and not album.get('recordedYear'):
             album['sessionAsked'] = True
