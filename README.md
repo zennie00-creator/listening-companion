@@ -30,6 +30,7 @@ Cloudflare 계정이나 Sites 배포 도구는 필요하지 않습니다. 기존
 - 음반을 지정하지 않아도 감상·음악적 느낌·오디오적 포인트 저장.
 - 음반·아티스트 검색: Apple iTunes 카탈로그와 MusicBrainz.
 - Apple Music / TIDAL **앨범 공유 주소 직접 연결**. 직접 입력 정보임을 표시.
+- 음반마다 **Roon 검색어 복사**. 음반명과 연주자 최대 두 명을 브라우저 클립보드에만 복사하며 Roon이나 TIDAL에 접속하지 않음.
 - 재킷 사진을 AI로 읽어 검색 단서를 만드는 기능. 모델이 생성한 음반 ID·URL은 사용하지 않음.
 - 오늘의 요청·장르·청취 경험에 따른 AI 검색 계획과 실제 카탈로그 대조.
 - 개인 감상 원문을 AI에 참고시키는 기능은 명시적인 선택 사항.
@@ -49,7 +50,7 @@ python -m pip install -r requirements.txt
 LC_DEPLOYMENT_MODE=local streamlit run streamlit_app.py --server.address 127.0.0.1
 ```
 
-로컬 모드는 이 컴퓨터의 `data/listening.sqlite3`에 저장하며 앱 비밀번호를 생략합니다. 로컬 모드를 인터넷에 공개하지 마세요. 외부 PostgreSQL을 테스트하려면 `DATABASE_URL` 환경 변수를 추가할 수 있습니다.
+로컬 모드는 이 컴퓨터의 `data/listening.sqlite3`에 저장하며 앱 비밀번호를 생략합니다. 로컬 모드를 인터넷에 공개하지 마세요. 외부 PostgreSQL을 테스트하려면 `DATABASE_URL` 환경 변수를 추가할 수 있습니다. `LC_TRACE_LOG`에 파일 경로를 적으면 추천마다 카탈로그 조회 과정이 한 줄씩 남습니다. 요청 문장과 감상 원문은 적지 않지만 AI가 만든 검색어는 들어갑니다.
 
 ## 기존 기록 가져오기
 

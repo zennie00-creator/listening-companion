@@ -2,7 +2,7 @@
 import unittest
 
 from listening.requested import shares_disc
-from listening.verify import another_composer, asked_performers, asked_work, check_work, credited
+from listening.verify import another_composer, asked_performers, asked_work, check_work, credited, names_nothing
 
 RACH1, RACH2 = ('Rachmaninoff', 'Piano Concerto', 1), ('Rachmaninoff', 'Piano Concerto', 2)
 TCHAIKOVSKY1, JUPITER = ('Tchaikovsky', 'Piano Concerto', 1), ('Mozart', 'Symphony', 41)
@@ -12,7 +12,7 @@ COUPLING = 'Rachmaninov: Piano Concerto No. 2 in C Minor, Op. 18 - Tchaikovsky: 
 class RequestTests(unittest.TestCase):
     def test_one_numbered_work_is_read(self):
         for direction, work in (
-                ('라흐마니노프 피아노 협주곡 2번', RACH2), ('차이콥스키의 피아노 협주곡 제1번 추천', TCHAIKOVSKY1),
+                ('라흐마니노프 피아노 협주곡 2번', RACH2), ('라흐마니노프 2번 피아노 협주곡 추천해줘', RACH2), ('차이콥스키의 피아노 협주곡 제1번 추천', TCHAIKOVSKY1),
                 ('Mozart Jupiter album recommended by audiophiles', JUPITER), ('모차르트 주피터 추천', JUPITER),
                 ('말러 교향곡 2번 부활의 서로 다른 녹음 3개', ('Mahler', 'Symphony', 2)),
                 ('카라얀의 베토벤 교향곡 9번', ('Beethoven', 'Symphony', 9)),
@@ -20,7 +20,7 @@ class RequestTests(unittest.TestCase):
             self.assertEqual(work, asked_work(direction), direction)
 
     def test_anything_less_definite_is_not_guessed(self):
-        for direction in ('', '베토벤 5번', '주피터', '홀스트 행성 목성(주피터)', '베토벤 교향곡 5번과 7번', '늦은 밤 재즈',
+        for direction in ('', '베토벤 5번', '주피터', '홀스트 행성 목성(주피터)', '베토벤 교향곡 5번과 7번', '베토벤 교향곡 5번 피아노 협주곡 3번', '늦은 밤 재즈',
                           '브람스와 말러의 교향곡 1번', '베토벤 비창'):
             self.assertIsNone(asked_work(direction), direction)
 
@@ -54,6 +54,11 @@ class RequestTests(unittest.TestCase):
         self.assertFalse(another_composer(dict(title='Rachmaninov: Piano Concertos'), '라흐마니노프 1번이랑 2번 협주곡'))
         self.assertFalse(another_composer(tchaikovsky, '라흐마니노프 협주곡 같은 다른 곡'))
         self.assertFalse(another_composer(dict(title='Kind of Blue'), '라흐마니노프 1번이랑 2번 협주곡'))
+
+    def test_an_album_without_any_sign_of_the_work_is_not_a_doubtful_match(self):
+        self.assertTrue(names_nothing(dict(title='Kind of Blue'), RACH1))
+        self.assertFalse(names_nothing(dict(title='Rachmaninoff: Concertos'), RACH1))
+        self.assertFalse(names_nothing(dict(title='The Piano Concertos', matchedTrack='Piano Concerto No. 1: I. Vivace'), RACH1))
 
 
 class AlbumTests(unittest.TestCase):

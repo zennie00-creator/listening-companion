@@ -59,6 +59,7 @@ _OPUS = {
     ('Chopin', 'Piano Sonata'): {1: (4,), 2: (35,), 3: (58,)},
     ('Saint-Saëns', 'Piano Concerto'): {1: (17,), 2: (22,), 3: (29,), 4: (44,), 5: (103,)},
     ('Brahms', 'Violin Sonata'): {1: (78,), 2: (100,), 3: (108,)}, ('Schumann', 'Violin Sonata'): {1: (105,), 2: (121,)},
+    ('Schumann', 'Symphony'): {1: (38,), 2: (61,), 3: (97,), 4: (120,)}, ('Mendelssohn', 'Symphony'): {3: (56,), 4: (90,), 5: (107,)},
     ('Prokofiev', 'Violin Sonata'): {1: (80,), 2: (94,)}, ('Brahms', 'Cello Sonata'): {1: (38,), 2: (99,)},
     ('Saint-Saëns', 'Cello Concerto'): {1: (33,), 2: (119,)}, ('Bruch', 'Violin Concerto'): {1: (26,), 2: (44,), 3: (58,)},
     ('Mendelssohn', 'Piano Trio'): {1: (49,), 2: (66,)}, ('Brahms', 'Piano Trio'): {1: (8,), 2: (87,), 3: (101,)},
@@ -184,10 +185,32 @@ def asked_performers(direction):
     return found
 
 
+def excluded_names(direction):
+    """(composers, performers) that the request rules out: '브람스나 슈베르트 말고', '카라얀은 제외하고', 'except Mahler'."""
+    text = _plain(direction)
+    marks = [(start, end, 0, name) for start, end, name in _mentions(text)]
+    marks += [(*m.span(), 1, latin) for latin, korean in _PERFORMERS.items() for m in re.finditer(rf'\b{latin}\b|(?<![가-힣])(?:{korean})', text, re.I)]
+    found, following = (set(), set()), None
+    for start, end, kind, name in sorted(marks, reverse=True):
+        out = (re.match(r'\s*(?:의|은|는|을|를)?\s*(?:(?:음악|작품|곡|연주|녹음|음반)\S?\s*)?(?:말고|제외|빼고|아닌)', text[end:])
+               or re.search(r'\b(?:except|excluding|without|not|no)\s+$', text[:start], re.I)
+               or following and re.fullmatch(r'\s*(?:이?나|와|과|하고|랑|,|or|and)\s*', text[end:following]))
+        following = start if out else None
+        if out:
+            found[kind].add(name)
+    return found
+
+
 def credited(album, surnames):
     """One of these performers is in the album's credits."""
     credits = _plain(f"{album.get('artists') or ''} {album.get('matchedArtists') or ''}")
     return any(re.search(rf'\b{name}\b', credits, re.I) for name in surnames)
+
+
+def names_nothing(album, work):
+    """No verified track, and the release title gives neither the composer nor the work."""
+    title = _clean(album.get('title'))
+    return not album.get('matchedTrack') and work[0] not in composers_named(title) and not _named_in(title, work)
 
 
 def another_composer(album, direction):
@@ -215,6 +238,18 @@ def asked_work(direction):
             if composers or works or re.search(rf'{_FORMS[form][0]}|{_FORMS[form][1]}', text, re.I):
                 return composer, form, number
     return (*composers, *works.pop()) if len(composers) == len(works) == 1 else None
+
+
+def asked_works(direction):
+    """Every work of a request such as '라흐마니노프 피아노 협주곡 1번과 슈만 교향곡 2번'. Empty unless each composer is
+    followed by one readable work: with any other order it is not clear which number belongs to whom."""
+    text = spelled_out(direction)
+    marks = _mentions(text)
+    if len(marks) < 2 or _numbers(text[:marks[0][0]]):
+        return []
+    ends = [start for start, *_ in marks[1:]] + [len(text)]
+    works = [asked_work(text[start:end]) for (start, *_), end in zip(marks, ends)]
+    return works if all(works) and len(set(works)) > 1 else []
 
 
 def without_work(direction, work):
