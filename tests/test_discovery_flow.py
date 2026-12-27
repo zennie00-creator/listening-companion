@@ -4,7 +4,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from listening.music import CatalogueRefused, MusicError, recording_options
 from listening.store import Store
@@ -202,6 +202,49 @@ class DiscoveryFlow(unittest.TestCase):
             self.submit(app,'Mozart Jupiter album recommended by audiophiles','클래식')
         self.assertTrue(app.session_state['recommendations']['albums'])
         self.assertEqual([n['id'] for n in self.store.list('note')],[original['id']])
+
+    def test_searches_and_recommendations_share_one_minute(self):
+        """Direct searches use up the same twenty questions; a recommendation then waits, and the AI is not asked."""
+        import streamlit
+        streamlit.cache_resource.clear()
+        streamlit.cache_data.clear()
+        self.addCleanup(streamlit.cache_resource.clear)
+        answer = Mock(ok=True, status_code=200)
+        answer.json.return_value = {'results': []}
+        plan = {'searches': [dict(term='Jupiter', artist='Mackerras', option=1)]}
+        with patch('requests.get', return_value=answer) as get, patch('listening.music.ai_json', return_value=plan) as planner:
+            app = self.start()
+            self.submit(app, 'Mozart Jupiter album recommended by audiophiles', '클래식')
+            shown = [a['id'] for a in app.session_state['recommendations']['albums']]
+            self.assertTrue(shown)
+            for n in range(25):
+                next(w for w in app.text_input if w.label.startswith('음반명')).set_value(f'Album {n}')
+                next(w for w in app.button if w.label == '음반 검색').click().run()
+                self.assertFalse(app.exception)
+            self.assertEqual(20, sum('itunes.apple.com' in c.args[0] for c in get.call_args_list))
+            self.assertTrue(any('초쯤 뒤' in w.value for w in app.error))
+            asked = planner.call_count
+            self.submit(app, 'Mozart Jupiter album recommended by audiophiles', '클래식')
+            self.assertEqual(asked, planner.call_count)
+            self.assertTrue(any('초쯤 뒤' in w.value for w in app.error))
+            self.assertEqual(shown, [a['id'] for a in app.session_state['recommendations']['albums']])
+            next(w for w in app.button if w.label == '다른 후보 찾아보기').click().run()
+            self.assertEqual(asked, planner.call_count)
+
+    def test_old_records_stay_as_they_were(self):
+        notes = [self.store.save('note', dict(content=f'합성 기록 {n}', sonicNotes='합성', albumId=f'itunes-us-{n}', albumTitle=f'앨범 {n}')) for n in range(3)]
+        self.store.save('reaction', dict(id='r1', albumId='itunes-us-1', action='skip', albumTitle='앨범 1', albumArtists='연주자'))
+        before = {kind: {r['id']: r for r in self.store.list(kind)} for kind in ('note', 'reaction')}
+        app = self.start()
+        with patch('listening.music.ai_json', return_value={'searches': [dict(term='Jupiter', artist='Mackerras', option=1)]}):
+            self.submit(app, 'Mozart Jupiter album recommended by audiophiles', '클래식')
+        next(w for w in app.button if w.label == '관심 있어요').click().run()
+        self.assertFalse(app.exception)
+        after = {kind: {r['id']: r for r in self.store.list(kind)} for kind in before}
+        self.assertEqual(before['note'], after['note'])
+        self.assertEqual(len(notes), len(after['note']))
+        self.assertEqual(before['reaction']['r1'], after['reaction']['r1'])
+        self.assertEqual(['interested'], [r['action'] for i, r in after['reaction'].items() if i != 'r1'])
 
     def test_broad_live_no_matches_shows_labeled_reference_without_saving(self):
         from listening.music import broad_editorial_fallback

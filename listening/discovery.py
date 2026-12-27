@@ -14,13 +14,13 @@ from .explanation import explain, shared_spot, unrated
 from .identity import catalogue_words, composer_key, edition_keys, performer_key, reference_work_keys, shared_edition, soloists, work_keys
 from .links import MusicError
 from .query import catalogue_english, composers_in
-from .requested import (about_the_music, asks_period, claims_session, named_work, only_names_work, recorded_span, requested_count, requested_years, supported_reason, undated_lead, without_interpretation,
+from .requested import (about_the_music, asks_period, claims_session, named_work, only_names_work, recorded_span, requested_count, requested_years, supported_reason, undated_lead, without_interpretation, work_version,
                         without_count, year_fits)
 from .store import now
 from .verify import another_composer, asked_performers, asked_work, asked_works, check_work, composers_named, credited, excluded_names, names_nothing, title_of
 
 # Shown under headings of their own, never counted as recommendations.
-APART = ('session', 'condition', 'alternative', 'conductor', 'unsure', 'reference')
+APART = ('session', 'condition', 'alternative', 'conductor', 'version', 'unsure', 'reference')
 _EDITION = re.compile(r'(?:\s+[(\[]?(?:(?:19|20)\d\d|remaster(?:ed)?)[)\]]?)+\s*$', re.I)
 _NUMBERED = re.compile(r'\b(?:symphony|(?:piano |violin |cello )?concerto|(?:piano |violin |cello )?sonata|string quartet)\s+no[.]?\s*\d+\b', re.I)
 TARGET = 3  # The least a catalogue failure may leave, and the size of a precise comparison.
@@ -119,8 +119,8 @@ def lead_identity(search):
                 works=work_keys(composer, aliases or [search.get('albumTitle') or search['term']]))
 
 
-def _spent():
-    return music.catalogue_calls() >= MAX_CALLS
+def _spent(reserve=0):
+    return music.catalogue_calls() >= MAX_CALLS - reserve
 
 
 def no_conductor(album, direction, comparing):
@@ -336,7 +336,7 @@ def album_counts(result):
     kinds = Counter(a.get('direction') if a.get('direction') in APART else 'live' for a in result['albums'])
     return ' · '.join([f"실시간으로 확인한 적합 음반 {kinds['live']}장"] + [f'{label} {kinds[kind]}장' for kind, label in (
         ('reference', '참고 음반'), ('condition', '요청한 녹음 시기 미확인'), ('unsure', '작품·편성 미확인'), ('session', '녹음 세션 미확인'),
-        ('alternative', '요청과 다른 연주자')) if kinds[kind]])
+        ('alternative', '요청과 다른 연주자'), ('conductor', '지휘자 미확인'), ('version', '작품의 다른 판본')) if kinds[kind]])
 
 
 def select_recordings(plan, request, notes, reactions, previous, more, seen, round_index, history,
@@ -432,7 +432,8 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
         for original in ordered:
             if len(accepted) >= limit:
                 break
-            if _spent():
+            # One question about the whole work finds more than a performer at a time. Keep room for it.
+            if _spent(4 if open_work and 'named' not in original else 0):
                 shortage.append('call limit')
                 music.discovery_event('catalogue call limit', calls=music.catalogue_calls())
                 break
@@ -554,8 +555,10 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
     resolve_groups(plan['searches'])
     wants_more = ((broad and len(accepted) < normal)
                   or (len(accepted) < 2 and not any(s.get('workAliases') for s in plan['searches'])))
-    if (wants_more and not guide and not any('named' in s for s in plan['searches'])
-            and not _spent() and music.remaining_discovery_time() >= 11):
+    # For a named work the catalogue lists more performances without another answer from the AI.
+    if (wants_more and not guide and not open_work and not any('named' in s for s in plan['searches'])
+            # The AI is asked again only when its answer can still be looked up.
+            and not _spent() and music.lookups_ready(4) and music.remaining_discovery_time() >= 11):
         tried = ', '.join(s['artist'] + ' / ' + s['term'] for s in plan['searches'])
         direction = request['direction'] + '\n같은 조건에서 앞서 검색한 다음 음반 이외의 후보를 골라주세요: ' + tried
         if broad:
@@ -572,7 +575,7 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
             resolve_groups(alternatives['searches'])
         except MusicError as error:
             errors.append(str(error))
-    elif wants_more and not guide and not any('named' in s for s in plan['searches']):
+    elif wants_more and not guide and not open_work and not any('named' in s for s in plan['searches']):
         shortage.append('supplemental plan skipped')
         music.discovery_event('supplemental plan skipped', reason='no time or lookups left')
     if (work or titled) and not wanted_years and (not accepted or open_work and len(accepted) < limit) and not any('named' in s for s in plan['searches']):
@@ -696,6 +699,13 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
             album['direction'] = 'conductor'
         elif period and not (album.get('recordedYear') and year_fits(request['direction'], album['recordedYear'])):
             album['direction'] = 'condition'
+    if comparing and not re.search(r'판본|초판|원전|version|1[6-9]\d\d\s*년', request['direction'], re.I):
+        # The 1915 version of Sibelius 5 is other music than the usual one. Bruckner's symphonies all come in versions, so theirs are only labelled.
+        counted = [a for a in albums if a.get('direction') not in APART]
+        versions = [a for a in counted if work_version(a) and 'Bruckner' not in composers_named(f"{a['title']} {a.get('verifiedWork') or ''}")]
+        if len(versions) * 2 < len(counted):
+            for album in versions:
+                album['direction'] = 'version'
     apart = Counter(a['direction'] for a in albums if a.get('direction') in APART)
     passed = [a for a in albums if a.get('direction') not in APART][:limit]
     confirmed, albums = len(passed), passed + [a for a in albums if a.get('direction') in APART]
@@ -720,7 +730,7 @@ def select_recordings(plan, request, notes, reactions, previous, more, seen, rou
     reasons = Counter(reason for _, reason in {(entry['album']['id'], reason) for entry, reason in rejected
                                                if entry['album']['id'] not in shown})
     diagnostics = dict(target=None if one_recording else normal, limit=limit, open_work=open_work, confirmed=confirmed, unconfirmed_request=apart['unsure'] + apart['condition'],
-                       other_performer=apart['alternative'], one_recording=one_recording, no_conductor=apart['conductor'], calls=music.catalogue_calls(), live=origins['live'],
+                       other_performer=apart['alternative'], one_recording=one_recording, no_conductor=apart['conductor'], other_version=apart['version'], calls=music.catalogue_calls(), live=origins['live'],
                        unconfirmed_sessions=apart['session'], reference=origins['reference'], spots=sum(bool(a.get('listen')) for a in passed), verified=len(pool),
                        rejected=dict(reasons), shortage=sorted(set(shortage)) if confirmed < limit else [])
     music.discovery_event('selection', **diagnostics)

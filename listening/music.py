@@ -67,6 +67,7 @@ def recording_options(direction, exclude):
 # One interactive discovery shares a search-time budget. Direct catalogue
 # searches retain existing retry behaviour.
 _DISCOVERY = ContextVar('discovery_budget', default=None)
+_GATE = ContextVar('apple_gate', default=None)
 
 
 class AppleLimit(MusicError):
@@ -120,6 +121,23 @@ class AppleGate:
 
 
 @contextmanager
+def shared_limit(gate):
+    """Ask Apple within the app's shared limit, outside a recommendation: a search by the listener."""
+    token = _GATE.set(gate)
+    try:
+        yield
+    finally:
+        _GATE.reset(token)
+
+
+def lookups_ready(calls):
+    """Whether this many more questions to Apple are allowed right now."""
+    state = _DISCOVERY.get()
+    gate = state['gate'] if state else _GATE.get()
+    return not gate or not gate.wait_for(calls)
+
+
+@contextmanager
 def discovery_budget(seconds=30, gate=None):
     start = time.monotonic()
     events = []
@@ -141,7 +159,7 @@ def catalogue_get(url, **kwargs):
     params = kwargs['params']
     query = params.get('query') or params.get('term') or params.get('id', '')
     state = _DISCOVERY.get()
-    gate = state and state['gate'] if urlsplit(url).hostname == 'itunes.apple.com' else None
+    gate = (state['gate'] if state else _GATE.get()) if urlsplit(url).hostname == 'itunes.apple.com' else None
     key = (url, tuple(sorted((name, str(value)) for name, value in params.items())))
     if gate:
         known = gate.answer(key)
@@ -154,7 +172,7 @@ def catalogue_get(url, **kwargs):
     if gate:
         if not gate.take():
             discovery_event('apple minute limit', query=query)
-            raise AppleLimit.after(gate.wait_for(REQUEST_CALLS // 2))
+            raise AppleLimit.after(gate.wait_for(REQUEST_CALLS // 2 if state else 1))
     if state is not None:
         state['calls'] += 1
     try:

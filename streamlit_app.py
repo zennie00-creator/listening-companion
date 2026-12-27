@@ -17,10 +17,10 @@ from listening.store import Store, Conflict, now
 from listening.notion_store import NotionStore, NotionError
 from listening.experience import score_rows, IMPRESSIONS, DECISIONS, editorial_selection, reaction_active, album_identity
 from listening.music import (REQUEST_CALLS, AppleGate, AppleLimit, MusicError, apple_albums, brainz_albums, manual_album, plan_searches, photo_clues,
-                            discovery_budget, discovery_event)
+                            discovery_budget, discovery_event, shared_limit)
 from listening.apple_badge import artwork, badge, linked_artwork, store_page
 from listening.verify import asked_work, check_work, title_of
-from listening.requested import ambiguous_work, named_work, no_such_work, recorded_span, shares_disc, work_choices
+from listening.requested import ambiguous_work, named_work, no_such_work, recorded_span, shares_disc, work_choices, work_version
 
 st.set_page_config(page_title='Listening Companion', page_icon='🎧', layout='wide')
 st.markdown('''<style>
@@ -53,7 +53,16 @@ def apple_gate():
 
 @st.cache_data(ttl=21600, show_spinner=False)
 def catalogue(query, provider):
-    return apple_albums(query) if provider == 'Apple Music' else brainz_albums(query)
+    with shared_limit(apple_gate()):
+        return apple_albums(query) if provider == 'Apple Music' else brainz_albums(query)
+
+
+def read_photo(api_key, model, photo):
+    """The AI reads the picture only when the search that follows is allowed."""
+    wait = apple_gate().wait_for(1)
+    if wait:
+        raise AppleLimit.after(wait)
+    return photo_clues(api_key, model, photo)
 
 
 def parse(value, default=None):
@@ -156,6 +165,8 @@ def render_candidate(album, key, choose=True, asked=None, compared=False):
                     st.caption('수록곡 · ' + album['matchedTrack'])
                 if album.get('matchedArtists') and holds != 'match':
                     st.caption('이 수록곡의 연주 · ' + album['matchedArtists'])
+            if work_version(album):
+                st.caption('작품 판본 · ' + work_version(album) + ' (카탈로그 표기)')
             if album.get('recordedYear'):
                 basis = '카탈로그 표기' if album.get('recordedBasis') == 'catalogue text' else '날짜가 있는 참고 자료'
                 st.caption(f"녹음 시기 · {album['recordedYear']}년 ({basis})")
@@ -310,7 +321,8 @@ def discover(store, notes, api_key, model):
             with st.spinner('오늘의 요청을 해석하고 실제 카탈로그에서 찾고 있습니다…'):
                 find_recommendations(store, notes, api_key, model, request)
         except MusicError as error:
-            st.session_state.pop('recommendations', None)
+            if not isinstance(error, AppleLimit):  # Being told to wait takes no earlier answer off the screen.
+                st.session_state.pop('recommendations', None)
             st.error(str(error))
     if st.session_state.get('discovery_trace'):
         with st.expander('검색 과정 확인'):
@@ -358,7 +370,7 @@ def discover(store, notes, api_key, model):
         groups = {'close': '요청에 가까운 음악', 'step': '한 걸음 더', 'new': '새로운 방향',
                   'pick': 'AI 추천', 'other': '같은 곡의 다른 연주', None: '그 밖의 후보',
                   'group': '제안에 나온 연주 단체의 다른 음반', 'session': '판본 비교 후보(녹음 세션 미확인)', 'unsure': '요청 조건 미확인 후보',
-                  'condition': '요청한 녹음 시기 미확인 후보', 'alternative': '요청과 다른 연주자의 연주', 'conductor': '지휘자 미확인 음반', 'reference': '참고 음반(앱의 기존 자료)'}
+                  'condition': '요청한 녹음 시기 미확인 후보', 'alternative': '요청과 다른 연주자의 연주', 'conductor': '지휘자 미확인 음반', 'version': '같은 작품의 다른 판본(초판 등)', 'reference': '참고 음반(앱의 기존 자료)'}
         if any(a.get('direction') in ('close', 'step', 'new') for a in result['albums']):
             st.caption('방향은 ' + ('이번 요청과 반영에 동의한 내 기록' if result.get('personalized') else '이번 요청만')
                        + '을 바탕으로 AI가 나눈 제안입니다.')
@@ -386,6 +398,8 @@ def discover(store, notes, api_key, model):
                     st.caption('요청하신 시기의 녹음인지 카탈로그로는 확인되지 않아 추천 수에 넣지 않았습니다. 발매 연도는 녹음 연도의 근거가 아닙니다.')
                 elif heading == 'alternative':
                     st.caption('요청하신 연주자의 음반이 아니어서 추천 수에 넣지 않았습니다.')
+                elif heading == 'version':
+                    st.caption('카탈로그 제목에 다른 판본으로 적힌 음반입니다. 음악 자체가 달라 위 음반과 같은 조건으로 비교할 수 없어, 추천 수에 넣지 않았습니다.')
                 elif heading == 'conductor':
                     st.caption('카탈로그의 연주자 표기에 지휘자 이름이 없어, 누구의 연주인지 비교할 수 없습니다. 추천 수에 넣지 않았습니다.')
                 elif heading == 'reference':
@@ -593,7 +607,7 @@ def journal(store, environments, api_key, model, current=None):
             if old_photo and st.button('첨부한 사진으로 음반 정보 확인', key='read_saved_' + editor):
                 try:
                     with st.spinner('저장한 사진에서 음반 후보를 찾고 있습니다…'):
-                        clue = photo_clues(api_key, model, old_photo)
+                        clue = read_photo(api_key, model, old_photo)
                         st.session_state['journal_' + editor + '_results'] = catalogue(clue['query'], 'Apple Music')
                         st.session_state['journal_' + editor + '_clue'] = clue['clues']
                     st.rerun()
@@ -603,7 +617,7 @@ def journal(store, environments, api_key, model, current=None):
             if image_clue and st.button('사진을 AI로 읽기', key='read_' + editor):
                 try:
                     with st.spinner('재킷의 글자를 확인하고 있습니다…'):
-                        clue = photo_clues(api_key, model, photo_bytes(image_clue))
+                        clue = read_photo(api_key, model, photo_bytes(image_clue))
                         st.session_state['journal_' + editor + '_results'] = catalogue(clue['query'], 'Apple Music')
                         st.session_state['journal_' + editor + '_clue'] = clue['clues']
                     st.rerun()

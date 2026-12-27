@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 from listening import music
 from listening.discovery import album_counts, no_conductor, select_recordings
 from listening.explanation import GENERAL, explain, listening_spot
-from listening.requested import asks_period, year_fits
+from listening.requested import asks_period, work_version, year_fits
 from listening.verify import excluded_names
 from tests.test_engine import SOUND, album, run, search
 
@@ -249,6 +249,21 @@ class ComparisonTests(unittest.TestCase):
                 (row('Beethoven: String Quartet No. 14', 'Budapest String Quartet'), '여러 연주', True, False)):
             self.assertEqual(missing, no_conductor(album_row, direction, comparing), (album_row, direction))
 
+    def test_another_version_of_the_work_is_shown_apart(self):
+        """The 1915 version of the symphony is other music; it was once counted among the usual performances."""
+        early = dict(album(8, 'Sibelius: Symphony No. 5', 'Dina Falk & Oslo Philharmonic Orchestra', 'Symphony No. 5 in E-Flat Major, Op. 82 (1915 Version): III. Allegro'), lookedUp=True)
+        result = self.compare([early])
+        self.assertEqual({'itunes-us-8'}, {a['id'] for a in result['albums'] if a['direction'] == 'version'})
+        self.assertEqual((3, 1), (result['diagnostics']['confirmed'], result['diagnostics']['other_version']))
+        self.assertIn('작품의 다른 판본 1장', album_counts(result))
+        asked = self.compare([early], '시벨리우스 교향곡 5번 1915년 판본과 다른 연주를 비교하고 싶어요')
+        self.assertFalse(any(a['direction'] == 'version' for a in asked['albums']))
+
+    def test_version_or_remaster(self):
+        for title, version in (('Symphony No. 5 (1915 Version): I', '1915 Version'), ('La Mer (2004 Remastered Version)', ''), ('Symphony No. 5 (Final 1919 version)', ''),
+                               ('Symphony No. 8 (2nd Version 1890)', '2nd Version'), ('Imagine (Live Version)', ''), ('Symphony No. 4 (Original Version)', 'Original Version')):
+            self.assertEqual(version, work_version(dict(title=title)), title)
+
     def test_one_recording_has_no_target(self):
         row = album(1, 'Bach: Goldberg Variations (1981 Recording)', 'Glenn Gould', 'Goldberg Variations, BWV 988: Aria')
         lead = search('Glenn Gould', 'x', composer='Bach', workAliases=['Goldberg Variations'])
@@ -301,4 +316,48 @@ class AppleLimitTests(unittest.TestCase):
             result = select_recordings(dict(scope='discovery', summary='', searches=leads * 3), dict(direction='대편성 관현악', genre='', goals=[], include_heard=True),
                                        [], [], {}, False, [], 0, [], '', '', lambda note: {})
         self.assertLessEqual(result['diagnostics']['calls'], music.REQUEST_CALLS)
+        more.assert_not_called()
+
+    def test_a_search_by_the_listener_shares_the_limit(self):
+        gate, answer = music.AppleGate(limit=3), Mock(ok=True, status_code=200)
+        answer.json.return_value = {'results': []}
+        with patch('requests.get', return_value=answer) as get:
+            with music.discovery_budget(gate=gate):
+                music.apple_search('a', 'album')
+                music.apple_search('b', 'album')
+            with music.shared_limit(gate):
+                music.apple_albums('c')
+                music.apple_albums('a')  # Answered before: no question to Apple.
+                with self.assertRaisesRegex(music.AppleLimit, '초쯤 뒤'):
+                    music.apple_albums('d')
+            with music.discovery_budget(gate=gate):
+                self.assertFalse(music.lookups_ready(1))
+                self.assertRaises(music.AppleLimit, music.apple_search, 'e', 'album')
+        self.assertEqual(3, get.call_count)
+
+    def test_the_ai_is_not_asked_twice_when_nothing_can_be_looked_up(self):
+        for left, asked in ((20, 1), (0, 0)):
+            gate = music.AppleGate(limit=20)
+            for _ in range(20 - left):
+                gate.take()
+            with music.discovery_budget(gate=gate), patch.object(music, 'discover_album', return_value=[]), \
+                    patch.object(music, 'plan_searches', return_value=dict(searches=[], summary='')) as more:
+                select_recordings(dict(scope='discovery', summary='', searches=[search('Nobody', 'x')]), dict(direction='차분한 음악', genre='', goals=[], include_heard=True),
+                                  [], [], {}, False, [], 0, [], '', '', lambda note: {})
+            self.assertEqual(asked, more.call_count, left)
+
+    def test_a_named_work_is_still_looked_up_when_every_performer_is_refused(self):
+        """Rehearsal of the last paid check: refused questions about single performers left none for the work itself."""
+        rows = [album(n, 'Sibelius: Symphony No. 5', f'{name} & {name.split()[1]} Symphony Orchestra', 'Symphony No. 5 in E-Flat Major, Op. 82: I')
+                for n, name in enumerate(('Alba Orr', 'Bela Nagy', 'Carlo Rossi'), 1)]
+
+        def refuse(*_):
+            music._DISCOVERY.get()['calls'] += 1
+            raise music.CatalogueRefused('403')
+        leads = [search(f'Nobody {n}', 'Sibelius Symphony No. 5') for n in range(20)]
+        with music.discovery_budget(), patch.object(music, 'discover_album', side_effect=refuse), patch.object(music, 'catalogue_recordings', return_value=rows), \
+                patch.object(music, 'apple_search', side_effect=refuse), patch.object(music, 'track_lengths', return_value={}), patch.object(music, 'plan_searches') as more:
+            result = select_recordings(dict(scope='work_comparison', summary='', searches=leads), dict(direction='시벨리우스 교향곡 5번의 서로 다른 녹음을 비교해서 듣고 싶어.', genre='클래식', goals=[], include_heard=True),
+                                       [], [], {}, False, [], 0, [], '', '', lambda note: {})
+        self.assertEqual(3, result['diagnostics']['confirmed'])
         more.assert_not_called()

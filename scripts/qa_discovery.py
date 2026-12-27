@@ -106,6 +106,7 @@ CASES.update({name: (direction, genre, None) for name, direction, genre in (
     ('new-modern', '20세기 이후에 작곡된 대편성 관현악 가운데 처음 듣기에 좋은 음반을 골라줘.', '클래식'),
     ('new-hall', '콘서트홀의 앞뒤 깊이와 자연스러운 잔향이 느껴지는 관현악 녹음을 듣고 싶어.', '클래식'),
     ('new-bass', '콘트라베이스 줄의 울림과 심벌의 여운이 또렷하게 들리는 소편성 재즈 녹음을 추천해줘.', '재즈'),
+    ('final-bass-trio', '콘트라베이스와 심벌의 울림을 듣기 좋은 피아노 트리오 음반을 추천해줘.', '재즈'),
     ('new-trio-classical', '바이올린, 첼로, 피아노로 연주하는 피아노 삼중주를 듣고 싶어. 브람스나 슈베르트 말고 덜 알려진 작품으로.', '클래식'),
     ('new-trio-jazz', '베이스와 드럼이 피아노만큼 앞에 나서는 피아노 트리오 음반을 찾아줘.', '재즈'),
     ('new-concerto', '오늘 저녁에 집중해서 들을 협주곡 음반을 골라줘.', '클래식'),
@@ -149,9 +150,9 @@ def run(case, live, profile=None, personalized=False):
         started = time.monotonic()
         next(w for w in app.button if w.label=='나를 위한 음반 발견하기').click().run()
         result = app.session_state['recommendations'] if 'recommendations' in app.session_state else {}
-        return dict(case=case, diagnostics=result.get('diagnostics'), elapsed=round(time.monotonic()-started, 2),
+        return dict(case=case, comparison=result.get('comparison'), diagnostics=result.get('diagnostics'), elapsed=round(time.monotonic()-started, 2),
                     trace=app.session_state['discovery_trace'] if 'discovery_trace' in app.session_state else [], profile=profile, personalized=personalized, model='live' if live else 'fixture', errors=[w.value for w in [*app.error,*app.exception,*app.warning]],
-                    info=[result['plan']['summary']] if result else [], cards=[{k:a.get(k) for k in ('metadata','provider','id','title','artists','matchedTrack','matchedArtists','url','artwork','country','reason','listen','basisIds','sourceNote','sources','releaseDate','catalogueOrigin','referenceOnly','recordingEvidence','listeningPoint','recordedYear','recordedBasis','sessionUnconfirmed','sessionAsked','explanation','direction')} for a in result.get('albums',[])])
+                    info=[result['plan']['summary']] if result else [], cards=[{k:a.get(k) for k in ('metadata','provider','id','title','artists','matchedTrack','matchedArtists','url','artwork','country','reason','listen','basisIds','sourceNote','sources','releaseDate','catalogueOrigin','referenceOnly','recordingEvidence','listeningPoint','recordedYear','recordedBasis','sessionUnconfirmed','sessionAsked','explanation','direction','movementLength','reasonAbout')} for a in result.get('albums',[])])
 
 
 def failures(result):

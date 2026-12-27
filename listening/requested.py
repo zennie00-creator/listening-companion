@@ -207,6 +207,15 @@ def about_the_music(reason, performer=''):
     return ' '.join(s for s in kept if not any(name.lower() in s.lower() for name in names))
 
 
+_VERSION = re.compile(r'(?<!final )(?<!revised )\b((?:original\s+)?(?:1[6-8]\d\d|19[0-4]\d)\s+(?:original\s+)?(?:version|fassung)|(?:original|first|1st|2nd)\s+(?:version|fassung)|version\s+1[6-9]\d\d|urfassung)\b', re.I)
+
+
+def work_version(album):
+    """The version of the composition a title states, such as '1915 Version'. A remaster is no version of the work."""
+    found = _VERSION.search(f"{album.get('matchedTrack') or ''} | {album.get('title') or ''}")
+    return found[1] if found else ''
+
+
 def without_interpretation(reason):
     """Drop sentences that describe how someone plays or rate a performance. The AI has not heard it."""
     return ' '.join(s for s in re.split(r'(?<=[.!?])\s+', (reason or '').strip()) if s and not re.search(
