@@ -32,7 +32,7 @@ NOTION_TOKEN = ""
 NOTION_PAGE_ID = ""
 APP_PASSWORD = ""
 OPENAI_API_KEY = ""
-OPENAI_MODEL = "gpt-4.1-mini"
+OPENAI_MODEL = "gpt-6-luna"
 ```
 
 - `NOTION_TOKEN`: 방금 만든 Listening Companion 전용 연결의 토큰.

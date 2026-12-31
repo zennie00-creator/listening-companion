@@ -36,6 +36,7 @@ h1,h2,h3{letter-spacing:-.035em;font-weight:500}h1{font-size:42px;line-height:1.
 </style>''', unsafe_allow_html=True)
 
 ROOT = Path(__file__).parent
+MODEL = 'gpt-6-luna'  # Used when OPENAI_MODEL is not set. gpt-4.1-mini ends on 2027-01-14: MODEL_CHANGE.md.
 GOALS = ['편안하게 쉬기', '일·독서에 집중하기', '활기를 느끼기', '음악에 깊이 몰입하기', '위로·여운 느끼기', '새로운 발견', '연주 비교하기', '소리의 아름다움 듣기']
 GOAL_IDS = ['relax', 'focus', 'energy', 'immerse', 'reflect', 'discover', 'compare', 'sound']
 KINDS = ['감상 대화', '음악성', '녹음 품질', '내 시스템 재생', '취향', '감상 방향', '사진 감상']
@@ -865,7 +866,8 @@ def backup_page(store):
         with st.expander('저장 연결 점검'):
             st.caption('연결된 페이지와 앱이 찾은 기록 수를 확인합니다. 토큰과 감상 원문은 표시하지 않습니다.')
             if st.button('저장 연결 상태 확인'):
-                st.json(dict(store.diagnostics(), aiConfigured=bool(setting('OPENAI_API_KEY')), aiModel=setting('OPENAI_MODEL', 'gpt-4.1-mini')))
+                st.json(dict(store.diagnostics(), aiConfigured=bool(setting('OPENAI_API_KEY')), aiModel=setting('OPENAI_MODEL') or MODEL,
+                             aiModelFrom='설정' if setting('OPENAI_MODEL') else '코드 기본값'))
     if st.button('전체 백업 준비'):
         st.session_state['backup_download'] = store.export()
     if st.session_state.get('backup_download'):
@@ -952,7 +954,7 @@ def main():
     st.markdown('<section class="lc-intro"><span>A SPACE FOR CLOSE LISTENING</span><h1>' + headings[page] + '</h1><p>음반의 매력을 발견하고, 나만의 청취 경험을 쌓아갑니다.</p></section>', unsafe_allow_html=True)
     if st.session_state.get('notice'):
         st.success(st.session_state.pop('notice'))
-    api_key, model = setting('OPENAI_API_KEY'), setting('OPENAI_MODEL', 'gpt-4.1-mini')
+    api_key, model = setting('OPENAI_API_KEY'), setting('OPENAI_MODEL') or MODEL
     try:
         if page == '백업·가져오기':
             backup_page(store)

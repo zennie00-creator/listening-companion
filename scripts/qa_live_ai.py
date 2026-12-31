@@ -41,6 +41,7 @@ FINAL = ('rach-one', 'jupiter-sound', 'mahler', 'karajan-nine', 'wide-orchestral
          'personal@large', 'personal@chamber', 'ambiguous-ai', 'missing')
 NEW = ('new-large', 'new-modern', 'new-hall', 'new-bass', 'new-trio-classical', 'new-trio-jazz', 'new-concerto@large',
        'new-concerto@small', 'new-la-mer', 'new-sibelius', 'new-abbado', 'new-gould')
+SWITCH = ('switch-dvorak', 'switch-quartet', 'switch-kleiber', 'switch-bruch', 'new-large', 'final-bass-trio', 'new-concerto@large')
 PLAN = ('wide-orchestral', 'wide-jazz', 'trio', 'sound', 'karajan-nine', 'missing')
 PRICES = {'gpt-4.1-mini': (.40, 1.60), 'gpt-6-luna': (.10, .50)}  # USD per million tokens, 2026-12-25.
 IMAGE_TOKENS = 10000  # Reported so far: 1319 to 2431.
@@ -125,6 +126,7 @@ if __name__ == '__main__':
     parser.add_argument('--code', type=Path, default=HERE, help='checkout of the app to test')
     parser.add_argument('--final', action='store_true', help='the twelve scenarios of the final check')
     parser.add_argument('--new', action='store_true', help='twelve requests that no earlier run used')
+    parser.add_argument('--switch', action='store_true', help='seven requests for the change to gpt-6-luna')
     parser.add_argument('--pause', type=int, default=0, help='seconds between requests: Apple allows about 20 searches a minute')
     parser.add_argument('--approved', action='store_true', help='the owner approved this cost')
     args = parser.parse_args()
@@ -134,7 +136,7 @@ if __name__ == '__main__':
     meter = Meter(args.ledger, args.limit, args.dollars, args.effort)
     with patch.dict(os.environ, {'OPENAI_API_KEY': os.environ.get('OPENAI_API_KEY') or 'placeholder', 'OPENAI_MODEL': args.model}), \
             patch('requests.post', meter):
-        for attempt, name in [(i + 1, name) for i in range(args.repeat) for name in (FINAL if args.final else NEW if args.new else args.cases)]:
+        for attempt, name in [(i + 1, name) for i in range(args.repeat) for name in (FINAL if args.final else NEW if args.new else SWITCH if args.switch else args.cases)]:
             before = len(meter.rows)
             if before and args.pause:
                 time.sleep(args.pause)

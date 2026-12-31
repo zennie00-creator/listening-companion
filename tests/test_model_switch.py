@@ -3,6 +3,7 @@
 The leads are the models' own replies; the catalogue rows are shortened."""
 import json
 import os
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -359,6 +360,33 @@ class ScreenTests(unittest.TestCase):
             self.assertEqual('', card['reason'])
         self.assertTrue(any('미확인 후보' in text for text in self.captions))
         self.assertNotIn('1962년 녹음을 골랐습니다', self.result['plan']['summary'])
+
+
+class DefaultModelTests(unittest.TestCase):
+    def test_nothing_falls_back_to_the_model_that_ends(self):
+        root = Path(__file__).resolve().parents[1]
+        app = (root / 'streamlit_app.py').read_text(encoding='utf-8')
+        default = re.search(r"^MODEL = '([^']+)'", app, re.M)[1]
+        self.assertEqual(NEW, default)
+        self.assertNotIn(f"'{OLD}'", app)
+        self.assertEqual('none', music.REASONING_EFFORT[default])
+        for name in ('.streamlit/secrets.toml.example', 'NOTION_SETUP.md'):
+            self.assertIn(f'OPENAI_MODEL = "{default}"', (root / name).read_text(encoding='utf-8'), name)
+
+    def test_the_setting_wins_and_an_empty_one_means_the_default(self):
+        """Until January 13 the owner can still go back by setting the old model."""
+        for value, used in ((OLD, OLD), (NEW, NEW), ('', NEW), (None, NEW)):
+            sent = []
+            with tempfile.TemporaryDirectory() as folder:
+                values = dict(LC_DEPLOYMENT_MODE='local', STORAGE_BACKEND='postgres', DATABASE_URL='sqlite:///' + folder + '/x.db', OPENAI_API_KEY='fixture')
+                with patch.dict(os.environ, dict(values, **({} if value is None else dict(OPENAI_MODEL=value)))), \
+                        patch.object(music, 'ai_json', side_effect=lambda key, model, *rest: sent.append(model) or dict(searches=[], clarification='어떤 곡인가요?')):
+                    if value is None:
+                        os.environ.pop('OPENAI_MODEL', None)
+                    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / 'streamlit_app.py'), default_timeout=30).run()
+                    next(w for w in app.text_area if w.label == '오늘 듣고 싶은 음악').set_value('차분한 음악')
+                    next(w for w in app.button if w.label == '나를 위한 음반 발견하기').click().run()
+            self.assertEqual([used], sent, value)
 
 
 if __name__ == '__main__':

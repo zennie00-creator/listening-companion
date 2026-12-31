@@ -1,19 +1,19 @@
 # 인수인계
 
-기준: 설계도 v0.1, [QA.md](QA.md). 코딩은 Claude, 설계·감리·독립 QA는 Dingdot이 맡습니다. 갱신: 2026-12-25.
+기준: 설계도 v0.1, [QA.md](QA.md). 코딩은 Claude, 설계·감리·독립 QA는 Dingdot이 맡습니다. 갱신: 2026-12-31.
 
 ## 브랜치
 
 | 구분 | 브랜치 / 커밋 | 상태 |
 |---|---|---|
-| 운영 | main / b580d09 (PR #29) | 2026-12-25 Jay의 승인으로 #24, #26, #27, #28, #29를 차례로 병합. 모델 설정은 gpt-4.1-mini. 배포 직후 앱이 열리지 않아 재시작함(아래 "배포할 때 주의"). 되돌리려면 해당 병합 커밋을 revert |
-| PR #21 | claude/wide-discovery / 최신 커밋 | draft, 병합 대상 main. **추천 엔진의 유일한 검토 대상.** #19, #20, #25, #29와 현재 main을 모두 포함 |
-| PR #19, #20 | fix/verified-discovery / be53650, claude/project-thread-cnthf8 / f4b8c15 | draft. 커밋이 모두 #21에 있음. #21을 병합하면 닫음 |
+| 운영 | main / 0a30cdf (PR #21) | 2026-12-27 Jay의 승인으로 병합·배포하고 확인함. 모델 설정은 gpt-4.1-mini. 되돌리려면 `git revert -m 1 0a30cdf` |
+| 모델 전환 준비 | claude/project-thread-cnthf8 / 최신 커밋 | 기본값을 gpt-6-luna로 바꾸는 코드, 재생 시험 세트 도구, 다음 버전용 시험 3건. **Secrets로 전환한 것을 확인한 뒤에 병합합니다**([MODEL_CHANGE.md](MODEL_CHANGE.md)) |
+| 병합됨 | #19, #20, #21, #25 | 커밋이 모두 main에 있음 |
 | PR #18 | poc/roon-readonly / c3afcd7 | draft. Roon 읽기 전용 검증 도구 |
 | PR #22 (#18 위) | claude/project-thread-332cq7 / 061dca2 | draft. 지금 듣는 곡을 감상 기록으로 가져오기. 이 커밋은 가짜 Roon 서버로만 실행 |
 | 닫음 | #14, #23 | #14의 내용은 #17로 main에 있음. #23(Apple Music API)은 연회비 때문에 보류. 브랜치는 보존 |
 
-#21은 Codex의 커밋 2개를 이력에 남기도록 squash가 아닌 merge commit으로 병합합니다. 병합과 배포에는 Jay의 승인이 필요합니다.
+병합과 배포에는 Jay의 승인이 필요합니다.
 
 ## Dingdot 중간 감리 반영 (2026-12-25)
 
