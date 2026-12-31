@@ -139,7 +139,11 @@ STATE = {}
 def ready(code, book, refuse):
     logging.disable(logging.WARNING)
     from qa_live_ai import HISTORY, load_cases
-    STATE.update(qa=load_cases(Path(code)), history=HISTORY, book=book, refuse=refuse)
+    albums = {}
+    for key, body in book.items():
+        if '/lookup{' in key and 'entity' not in (params := json.loads(key[key.index('{'):])):
+            albums.update({(params.get('country'), str(row.get('collectionId'))): row for row in body.get('results') or []})
+    STATE.update(albums=albums, qa=load_cases(Path(code)), history=HISTORY, book=book, refuse=refuse)
 
 
 def replay(row):
@@ -165,6 +169,13 @@ def replay(row):
         tries[key] = tries.get(key, 0) + 1
         if STATE['refuse'] and int(hashlib.md5(f"{key}{tries[key]}{row['id']}".encode()).hexdigest(), 16) % 10 < 3:
             return Rows(403, None)
+        if key not in STATE['book'] and url.endswith('/lookup') and not params.keys() - {'id', 'country'}:
+            # The same albums, asked for in another combination.
+            known = [STATE['albums'].get((params.get('country'), ident)) for ident in params['id'].split(',')]
+            if all(known):
+                return Rows(200, dict(resultCount=len(known), results=known))
+            missing.append([url, params])
+            return Rows(403, None)  # An empty answer would say that these albums do not exist.
         if key not in STATE['book']:
             missing.append([url, params])
             return Rows(200, dict(resultCount=0, results=[]))
@@ -263,6 +274,9 @@ if __name__ == '__main__':
             fetch(args.set, book, missing)
             results = run(rows, book, str(args.code.resolve()), args.refuse, args.jobs)
             missing = [item for r in results for item in r['missing']]
+    if args.refuse:  # The app then says that some lookups failed, as it should.
+        for r in results:
+            r['problems'] = [text for text in r['problems'] if not text.startswith('error on screen: 검색의 일부')]
     report(results)
     print(f'{len(missing)} lookups have no saved rows' + (': use --fetch' if missing else ''))
     path, worse = args.set / 'baseline.json', any(r['problems'] for r in results)
