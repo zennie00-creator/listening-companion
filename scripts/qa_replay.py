@@ -218,8 +218,11 @@ def fetch(folder, book, missing):
     for attempt in range(4):
         left = []
         for url, params in waiting:
-            reply = requests.get(url, params=params, timeout=15)
-            if reply.ok:
+            try:
+                reply = requests.get(url, params=params, timeout=15)
+            except requests.RequestException:
+                reply = None  # a dropped connection counts as a refusal, so the rows found so far are kept
+            if reply is not None and reply.ok:
                 body = reply.json()
                 body['results'] = [{name: value for name, value in row.items() if not UNUSED.search(name)} for row in body.get('results') or []]
                 book[key_of(url, params)] = body
