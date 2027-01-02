@@ -1,14 +1,14 @@
 # 인수인계
 
-기준: 설계도 v0.1, [QA.md](QA.md). 코딩은 Claude, 설계·감리·독립 QA는 Dingdot이 맡습니다. 갱신: 2026-12-31.
+기준: 설계도 v0.1, [QA.md](QA.md). 코딩은 Claude, 설계·감리·독립 QA는 Dingdot이 맡습니다. 갱신: 2027-01-02.
 
 ## 브랜치
 
 | 구분 | 브랜치 / 커밋 | 상태 |
 |---|---|---|
-| 운영 | main / 0a30cdf (PR #21) | 2026-12-27 Jay의 승인으로 병합·배포하고 확인함. 모델 설정은 2027-01-01부터 gpt-6-luna(Secrets). 코드를 되돌리려면 `git revert -m 1 0a30cdf` |
-| 모델 전환 준비 | claude/project-thread-cnthf8 / 최신 커밋 | 기본값을 gpt-6-luna로 바꾸는 코드, 재생 시험 세트 도구, 다음 버전용 시험 3건. **Secrets로 전환한 것을 확인한 뒤에 병합합니다**([MODEL_CHANGE.md](MODEL_CHANGE.md)) |
-| 병합됨 | #19, #20, #21, #25 | 커밋이 모두 main에 있음 |
+| 운영 | main / 8c60f89 (PR #30) | 2027-01-02 21:25 KST Jay의 승인으로 병합·배포하고 확인함. 모델은 Secrets와 코드 기본값 모두 gpt-6-luna. 이 PR을 되돌리려면 `git revert -m 1 8c60f89`, 그 전 버전은 0a30cdf (PR #21) |
+| 다음 버전 | claude/project-thread-cnthf8 / 최신 커밋 | 아직 시작 전. 고칠 목록은 "모델 전환 전 실제 AI 시험"과 "모델 전환" 절 |
+| 병합됨 | #19, #20, #21, #25, #30 | 커밋이 모두 main에 있음 |
 | PR #18 | poc/roon-readonly / c3afcd7 | draft. Roon 읽기 전용 검증 도구 |
 | PR #22 (#18 위) | claude/project-thread-332cq7 / 061dca2 | draft. 지금 듣는 곡을 감상 기록으로 가져오기. 이 커밋은 가짜 Roon 서버로만 실행 |
 | 닫음 | #14, #23 | #14의 내용은 #17로 main에 있음. #23(Apple Music API)은 연회비 때문에 보류. 브랜치는 보존 |
@@ -241,7 +241,7 @@ Jay의 승인으로 운영 앱의 `OPENAI_MODEL`을 gpt-6-luna로 바꾸고 재�
 
 **다음 버전에서 고칠 것 하나 더:** 사진으로 찾을 때 앱이 Apple 검색 결과를 거르지 않고 모두 보여 줍니다(`catalogue(clue['query'])`). 재킷에 제목만 있으면 상관없는 음반이 섞입니다. 읽은 제목과 맞는 음반을 먼저 보이고 나머지는 접습니다. 모델과 무관합니다.
 
-남은 일: 1월 3일까지 관찰, 그 뒤 별도 승인으로 PR #30 병합. 1월 13일까지는 Secrets에 `gpt-4.1-mini`를 적어 되돌릴 수 있습니다.
+2027-01-02 21:25 KST에 PR #30을 병합했습니다. 재시작 없이 열렸고, 기록 수는 그대로이며 `aiModel`은 gpt-6-luna, `aiModelFrom`은 설정입니다. 1월 13일까지는 Secrets에 `gpt-4.1-mini`를 적어 되돌릴 수 있습니다.
 
 ## 추천 엔진 구조
 
