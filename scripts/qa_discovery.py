@@ -113,7 +113,12 @@ CASES.update({name: (direction, genre, None) for name, direction, genre in (
     ('new-la-mer', '드뷔시 바다를 여러 지휘자의 연주로 비교하고 싶어.', '클래식'),
     ('new-sibelius', '시벨리우스 교향곡 5번의 서로 다른 녹음을 비교해서 듣고 싶어.', '클래식'),
     ('new-abbado', '클라우디오 아바도가 지휘한 브람스 교향곡 4번을 찾아줘.', '클래식'),
-    ('new-gould', '글렌 굴드가 1981년에 녹음한 바흐 골드베르크 변주곡을 찾아줘.', '클래식'))})
+    ('new-gould', '글렌 굴드가 1981년에 녹음한 바흐 골드베르크 변주곡을 찾아줘.', '클래식'),
+    # For the check before the change to gpt-6-luna. The app does not know Bruch's number, so the model must ask.
+    ('switch-dvorak', '드보르자크 교향곡 8번을 여러 지휘자의 연주로 비교하고 싶어.', '클래식'),
+    ('switch-quartet', '현악 사중주의 네 악기가 가까이서 또렷하게 들리는 음반을 추천해줘.', '클래식'),
+    ('switch-kleiber', '카를로스 클라이버가 지휘한 베토벤 교향곡 7번을 찾아줘.', '클래식'),
+    ('switch-bruch', '브루흐 1번 추천해줘.', '클래식'))})
 
 
 def run(case, live, profile=None, personalized=False):

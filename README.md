@@ -79,7 +79,7 @@ python scripts/password_hash.py
 5. 저장소 `zennie00-creator/listening-companion`, 브랜치 `main`, 실행 파일 `streamlit_app.py`를 지정합니다.
 6. 이 앱의 **Secrets**에 `.streamlit/secrets.toml.example`에 적힌 항목을 등록합니다.
    - `OPENAI_API_KEY`: 기존 Listening Companion 키를 재사용. 채팅·GitHub에 붙여 넣지 않음.
-   - `OPENAI_MODEL`: 기본 `gpt-4.1-mini`, 기존 모델 설정이 있으면 유지 가능.
+   - `OPENAI_MODEL`: 기본 `gpt-6-luna`. `gpt-4.1-mini`는 2027년 1월 14일에 종료되므로 넣지 않음([전환 안내](MODEL_CHANGE.md)).
    - `DATABASE_URL`: 전용 PostgreSQL 연결 주소. TLS를 제공하는 공급자의 안내에 따라 `sslmode=require` 등 적용.
    - `APP_PASSWORD_HASH`: 위 명령의 해시 결과. 원래 비밀번호를 GitHub에 저장하지 않음.
    - `LC_DEPLOYMENT_MODE = "cloud"`

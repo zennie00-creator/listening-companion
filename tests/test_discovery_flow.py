@@ -13,7 +13,9 @@ from listening.store import Store
 @unittest.skipUnless(importlib.util.find_spec('streamlit'), 'requires Streamlit')
 class DiscoveryFlow(unittest.TestCase):
     def setUp(self):
+        import streamlit
         from streamlit.testing.v1 import AppTest
+        streamlit.cache_resource.clear()  # The app's limit on lookups counts across tests otherwise.
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         url = 'sqlite:///' + temp.name + '/qa.db'
